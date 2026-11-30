@@ -3,7 +3,8 @@
 # tools/build-site.sh SCARLETNX [OUT]: the whole site, made from its sources into OUT (_site), as GitHub Pages
 # serves it: the main page and its images, the ISA manuals (ARM's and the GPUs'), the NVN API, the nn API, the 3DS
 # IPC, the Android API and the driver bugs (tools/gen-manual.py, from a ScarletNX checkout) in manual/, ScarletNX's documentation
-# (tools/gen-docs.py, from its docs/) in manual/snx/, the book (tools/gen-book.py, from book/) in manual/cs-book/.
+# (tools/gen-docs.py, from its docs/) in manual/snx/, the book (tools/gen-book.py, from book/) in manual/cs-book/,
+# the dev notes (tools/gen-notes.py, from dd/) in manual/dd/, on the main page's line of them.
 # Then tools/check-site.py checks every page of it. Nothing it makes is committed: .github/workflows/site.yml runs
 # it and deploys OUT.
 #
@@ -38,6 +39,8 @@ python3 tools/gen-docs.py "$scarletnx/docs" "$out/manual/snx"
 ran tools/gen-docs.py $? manual/snx
 python3 tools/gen-book.py book "$out/manual/cs-book"
 ran tools/gen-book.py $? manual/cs-book
+python3 tools/gen-notes.py dd "$out"
+ran tools/gen-notes.py $? manual/dd
 
 # what the main page links to that nothing made
 for part in $(grep -o 'href="manual/[^"]*/"' index.html | sed 's/^href="//; s|/"$||' | sort -u); do

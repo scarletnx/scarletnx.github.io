@@ -57,3 +57,10 @@ last digits) is marked `recorded`: compiled, not run, its `.out` what it printed
 `tests/check-book.sh` checks the book is made and that a wrong `.out` stops it. Its pages may be 64 KB, have inline
 svg figures, and load its stylesheet (`book.css`) and MathJax 3.2.2 from jsDelivr, which typesets their TeX
 formulas: `check-site.py` allows these for `manual/cs-book/` only, and `tests/check-site.sh` checks that it does.
+
+`manual/dd/` is the dev notes: writeups of the work, sectioned, one Markdown file each in `dd/` (`0.md`, `1.md`,
+...). `tools/gen-notes.py` makes each `dd/NAME.md` the page `manual/dd/NAME.html` (with `tools/gen-docs.py`'s
+reader: the same Markdown, a list of the note's `##` sections at its top, a note over 16 KB cut at them, links to
+other notes, `1.md#a-section`, to their pages), a page listing them, and the main page's line where its
+`<!--dev-notes-->` is, *Dev notes: 0 1 2 ...*, by name (numbers by value, 2 before 10). Adding a note is adding its
+file. `tests/check-notes.sh` makes a few notes written for it and checks the pages and the line.
