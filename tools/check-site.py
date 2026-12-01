@@ -24,6 +24,9 @@ svg figures, its own stylesheet (book.css) and MathJax, which typesets the TeX o
 BOOK_MATHJAX alone. Its pages read without them too: the TeX is plain text.
 
 The driver bugs (manual/driver-bugs/) are one table, which sort.js sorts by a column: a page up to 128 KB.
+
+The xspe models (manual/xspe/, tools/gen-xspe.py) show each definition's encoding diagram and its Lisp: a page up
+to 64 KB.
 """
 import glob
 import html.parser
@@ -39,6 +42,8 @@ BOOK = 'manual/cs-book/'
 BOOK_MAX_BYTES = 64 * 1024
 DRIVER_BUGS = 'manual/driver-bugs/'  # its one table, sortable (sort.js), up to DRIVER_BUGS_MAX_BYTES
 DRIVER_BUGS_MAX_BYTES = 128 * 1024
+XSPE = 'manual/xspe/'  # the xspe models: diagrams and Lisp, up to XSPE_MAX_BYTES
+XSPE_MAX_BYTES = 64 * 1024
 BOOK_MATHJAX = 'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js'
 
 
@@ -91,7 +96,8 @@ def check(path, root):
     rel = os.path.relpath(os.path.abspath(path), root).replace(os.sep, '/')
     book = ('/' + rel).find('/' + BOOK) >= 0
     page = Page(path, ('/' + rel).find('/' + MANUAL) >= 0, book)
-    cap = BOOK_MAX_BYTES if book else DRIVER_BUGS_MAX_BYTES if ('/' + rel).find('/' + DRIVER_BUGS) >= 0 else MAX_BYTES
+    cap = (BOOK_MAX_BYTES if book else DRIVER_BUGS_MAX_BYTES if ('/' + rel).find('/' + DRIVER_BUGS) >= 0
+           else XSPE_MAX_BYTES if ('/' + rel).find('/' + XSPE) >= 0 else MAX_BYTES)
     if len(data) > cap:
         page.failures.append(f'{path}:1: {len(data)} bytes, over {cap}')
     page.feed(data.decode('utf-8', 'replace'))
