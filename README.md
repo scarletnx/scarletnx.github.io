@@ -8,7 +8,7 @@ into `_site/` (not committed) and checks it, and `.github/workflows/site.yml` ru
 and deploys it to GitHub Pages from `main`, and again every day for ScarletNX's changes:
 
 ```sh
-sh tools/build-site.sh ~/ScarletNX        # _site/, as Pages serves it
+sh tools/build-site.sh ~/ScarletNX _site ~/xspe   # _site/, as Pages serves it
 ```
 
 `manual/` is the ISA manuals: the ARM instructions ScarletNX recompiles (A64 and AArch32, `manual/`) and the GPU
@@ -64,3 +64,20 @@ reader: the same Markdown, a list of the note's `##` sections at its top, a note
 other notes, `1.md#a-section`, to their pages), a page listing them, and the main page's line where its
 `<!--dev-notes-->` is, *Dev notes: 0 1 2 ...*, by name (numbers by value, 2 before 10). Adding a note is adding its
 file. `tests/check-notes.sh` makes a few notes written for it and checks the pages and the line.
+
+`manual/xspe/` is the xspe models, listed on the main page as *xspe models*: a manual of every instruction set
+[xspe](https://github.com/scarletnx/xspe) describes, one per folder of its `src/isa/` (ppc, spu, x86, mips, rv64, vu,
+gs, psxgpu, rsx, spirv, vk...). `tools/gen-xspe.py` reads the Lisp: each model's page is its `README.md` and its
+files, and each file's pages are its definitions, an instruction's with its assembler syntax, description, the
+comment above it, the diagram of its encoding (as xspe's macros build it: an encoding string, the generated
+`defrvenc`/`defmipsenc` tables with one diagram per CPU model, PowerPC's opcode pieces, the SPU's forms, the GS's
+register fields; x86's opcode notation and operands, the RSX's method addresses) and its Lisp, with a link to the
+line in xspe's repository; the file's other definitions (macros, functions) follow. Its pages may be 64 KB
+(`check-site.py`). The site's workflow makes it from xspe's `main` (`build-site.sh`'s third argument), or from a
+checkout:
+
+```sh
+python3 tools/gen-xspe.py ~/xspe _site/manual/xspe
+```
+
+`tests/check-xspe.sh` makes a few models written for it and checks the diagrams and the pages.

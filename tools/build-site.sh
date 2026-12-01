@@ -1,10 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# tools/build-site.sh SCARLETNX [OUT]: the whole site, made from its sources into OUT (_site), as GitHub Pages
+# tools/build-site.sh SCARLETNX [OUT [XSPE]]: the whole site, made from its sources into OUT (_site), as GitHub Pages
 # serves it: the main page and its images, the ISA manuals (ARM's and the GPUs'), the NVN API, the nn API, the 3DS
 # IPC, the Android API and the driver bugs (tools/gen-manual.py, from a ScarletNX checkout) in manual/, ScarletNX's documentation
 # (tools/gen-docs.py, from its docs/) in manual/snx/, the book (tools/gen-book.py, from book/) in manual/cs-book/,
-# the dev notes (tools/gen-notes.py, from dd/) in manual/dd/, on the main page's line of them.
+# the dev notes (tools/gen-notes.py, from dd/) in manual/dd/, on the main page's line of them, and the xspe models
+# (tools/gen-xspe.py, from an xspe checkout, XSPE, ./xspe when not named) in manual/xspe/.
 # Then tools/check-site.py checks every page of it. Nothing it makes is committed: .github/workflows/site.yml runs
 # it and deploys OUT.
 #
@@ -14,9 +15,10 @@
 # The exit status is 0 for the whole site, 3 for a site made in part (each failure on stderr, and a warning of the
 # run in GitHub's Actions), and 1 when there is no site to deploy (the main page itself fails its checks).
 cd "$(dirname "$0")/.." || exit 1
-[ -n "$1" ] || { echo "usage: tools/build-site.sh SCARLETNX [OUT]" >&2; exit 2; }
+[ -n "$1" ] || { echo "usage: tools/build-site.sh SCARLETNX [OUT [XSPE]]" >&2; exit 2; }
 scarletnx=$1
 out=${2:-_site}
+xspe=${3:-xspe}
 rm -rf "$out"
 mkdir -p "$out" || exit 1
 cp index.html "$out/" && cp -R assets "$out/" || exit 1
@@ -41,6 +43,8 @@ python3 tools/gen-book.py book "$out/manual/cs-book"
 ran tools/gen-book.py $? manual/cs-book
 python3 tools/gen-notes.py dd "$out"
 ran tools/gen-notes.py $? manual/dd
+python3 tools/gen-xspe.py "$xspe" "$out/manual/xspe"
+ran tools/gen-xspe.py $? manual/xspe
 
 # what the main page links to that nothing made
 for part in $(grep -o 'href="manual/[^"]*/"' index.html | sed 's/^href="//; s|/"$||' | sort -u); do

@@ -1,6 +1,7 @@
 # The site made from its sources (tools/build-site.sh) and deployed to GitHub Pages from main: the ISA manuals,
 # the NVN API (tools/gen-manual.py) and the documentation (tools/gen-docs.py) from ScarletNX's main, the book from
-# book/ (tools/gen-book.py, which compiles and runs its programs). Every push and pull request builds and checks
+# book/ (tools/gen-book.py, which compiles and runs its programs), the xspe models (tools/gen-xspe.py) from
+# xspe's main. Every push and pull request builds and checks
 # it; main deploys it, and again every day for ScarletNX's changes. Nothing made is committed. The repository's
 # Pages source is "GitHub Actions".
 #
@@ -32,6 +33,7 @@ jobs:
       - run: sh tests/check-book.sh
       - run: sh tests/check-docs.sh
       - run: sh tests/check-notes.sh
+      - run: sh tests/check-xspe.sh
       - run: sh tests/check-build.sh
       - uses: actions/checkout@v5
         with:
@@ -54,10 +56,18 @@ jobs:
             src/nx/hle/svc
             src/nx/nn
             src/common/gpu/vk
+      - uses: actions/checkout@v5
+        with:
+          repository: scarletnx/xspe
+          path: xspe
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: |
+            src/isa
       - id: site
         run: |
           status=0
-          sh tools/build-site.sh ScarletNX _site || status=$?
+          sh tools/build-site.sh ScarletNX _site xspe || status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"
           [ "$status" = 0 ] || [ "$status" = 3 ]
       - uses: actions/upload-pages-artifact@v4
