@@ -64,6 +64,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             src/isa
+            src/core
       - id: site
         run: |
           status=0

@@ -67,13 +67,15 @@ file. `tests/check-notes.sh` makes a few notes written for it and checks the pag
 
 `manual/xspe/` is the xspe models, listed on the main page as *xspe models*: a manual of every instruction set
 [xspe](https://github.com/scarletnx/xspe) describes, one per folder of its `src/isa/` (ppc, spu, x86, mips, rv64, vu,
-gs, psxgpu, rsx, spirv, vk...). `tools/gen-xspe.py` reads the Lisp: each model's page is its `README.md` and its
-files, and each file's pages are its definitions, an instruction's with its assembler syntax, description, the
-comment above it, the diagram of its encoding (as xspe's macros build it: an encoding string, the generated
-`defrvenc`/`defmipsenc` tables with one diagram per CPU model, PowerPC's opcode pieces, the SPU's forms, the GS's
-register fields; x86's opcode notation and operands, the RSX's method addresses) and its Lisp, with a link to the
-line in xspe's repository; the file's other definitions (macros, functions) follow. Its pages may be 64 KB
-(`check-site.py`). The site's workflow makes it from xspe's `main` (`build-site.sh`'s third argument), or from a
+gs, psxgpu, rsx, spirv, vk, sm53, sm86, sm89, a64, a32, m68k, gcn, rdna, i915, adreno...). `tools/gen-xspe.py`
+reads the Lisp (and `src/core/`'s macros, which the ISAs' call): each model's page is its `README.md`, its files and
+what it could not read with the reason, and each file's pages are its definitions, an instruction's with its
+assembler syntax, description, the comment above it, the diagram of its encoding (as xspe's macros build it: an
+encoding string, the generated tables of `gen/` with one diagram per row and per CPU model, formats with their
+opcodes, register and command fields; a wrapper macro is expanded by a small evaluator of the ISA's own macros;
+x86's opcode notation, method addresses and API commands as tables) and its Lisp, with a link to the line in xspe's
+repository; the file's other definitions (macros, functions) follow. The diagrams are `gen-manual.py`'s, as the
+Maxwell and Ampere manuals draw them. Its pages may be 64 KB (`check-site.py`). The site's workflow makes it from xspe's `main` (`build-site.sh`'s third argument), or from a
 checkout:
 
 ```sh
