@@ -83,3 +83,9 @@ python3 tools/gen-xspe.py ~/xspe _site/manual/xspe
 ```
 
 `tests/check-xspe.sh` makes a few models written for it and checks the diagrams and the pages.
+
+`manual/xspe/sys/` is xspe's system interfaces, from its `src/sys/`, listed on the xspe models' page:
+`tools/gen-xspe-sys.py` (which `gen-xspe.py` runs) makes the Switch's services (IPC commands, their layout and
+handlers), SVCs, nn and NVN hooks (demangled), the 3DS's services word by word, and the NIDs of the PS3, Vita, PS4,
+PS5 and PSP and the Xbox kernel's exports, each with its HLE status. `tests/check-xspe-sys.sh` checks it on a
+fixture.

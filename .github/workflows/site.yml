@@ -34,6 +34,7 @@ jobs:
       - run: sh tests/check-docs.sh
       - run: sh tests/check-notes.sh
       - run: sh tests/check-xspe.sh
+      - run: sh tests/check-xspe-sys.sh
       - run: sh tests/check-build.sh
       - uses: actions/checkout@v5
         with:
@@ -65,6 +66,7 @@ jobs:
           sparse-checkout: |
             src/isa
             src/core
+            src/sys
       - id: site
         run: |
           status=0
