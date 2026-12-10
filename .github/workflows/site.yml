@@ -1,10 +1,10 @@
 # The site made from its sources (tools/build-site.sh) and deployed to GitHub Pages from main: the ISA manuals,
 # the NVN API (tools/gen-manual.py) and the documentation (tools/gen-docs.py) from ScarletNX's main, the book from
-# book/ (tools/gen-book.py, which compiles and runs its programs), the xspe models (tools/gen-xspe.py) and xspe's
-# progress map (tools/gen-progress.py: its PNGs by rsvg-convert and GraphicsMagick, its history kept in the Actions
-# cache, keyed by the tool's sources) from xspe's main. Every push and pull request builds and checks
-# it; main deploys it, and again every day for ScarletNX's changes. Nothing made is committed. The repository's
-# Pages source is "GitHub Actions".
+# book/ (tools/gen-book.py, which compiles and runs its programs), the xspe models (tools/gen-xspe.py), xspe's HLE
+# hooks (tools/gen-xspe-hooks.py) and xspe's progress map (tools/gen-progress.py: its PNGs by rsvg-convert and
+# GraphicsMagick, its history kept in the Actions cache, keyed by the tool's sources) from xspe's main. Every push
+# and pull request builds and checks it; main deploys it, and again every day for ScarletNX's changes. Nothing made
+# is committed. The repository's Pages source is "GitHub Actions".
 #
 # A part of the site that fails to be made (ScarletNX's sources changed in a way a generator doesn't read) is a page
 # saying why, and the rest still deploys: build-site.sh's status 3. The report job then fails the run, after the
@@ -36,6 +36,7 @@ jobs:
       - run: sh tests/check-notes.sh
       - run: sh tests/check-xspe.sh
       - run: sh tests/check-xspe-sys.sh
+      - run: sh tests/check-xspe-hooks.sh
       # the runner's package lists are not the archive's (empty or stale in its image): read them first, or apt
       # knows the packages by name alone and has no candidate to install
       - run: |

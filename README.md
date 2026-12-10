@@ -90,6 +90,21 @@ handlers), SVCs, nn and NVN hooks (demangled), the 3DS's services word by word, 
 PS5 and PSP and the Xbox kernel's exports, each with its HLE status. `tests/check-xspe-sys.sh` checks it on a
 fixture.
 
+`manual/xspe-hooks/` is xspe's HLE hooks, linked from the main page as *xspe hooks* and from the xspe models' page:
+what each system's HLE takes over and how far each is, read by `tools/gen-xspe-hooks.py` from the forms that declare
+them, most in the grammar of xspe's `src/core/hook.lisp`: the Switch's nn and NVN hooks (`DEFHOOK`) and SVCs, the PS1
+BIOS's functions (`DEFBIOS`, syscall-like: an entry and t1's number), the N64's libultra (`DEFULTRA`), the NIDs of
+the Vita, the PS4 and PS5 and the PS3 (with its lv2 syscalls), the PSP's, the Xbox kernel's and the Xbox Series'
+exports and the win32 DLLs'. A platform's wrapper macros are expanded as the Lisp expands them (`gen-xspe.py`'s
+evaluator), and a macro that declares hooks and that it doesn't read is listed. Each hook is implemented, a stub,
+todo or without HLE, as its form says; the index is the counts by system (and `hooks.json`), then a page per system
+and per group, up to 64 KB (`check-site.py`). `tests/check-xspe-hooks.sh` checks it on a fixture. The site's
+workflow makes it from xspe's `main`, or from a checkout:
+
+```sh
+python3 tools/gen-xspe-hooks.py ~/xspe _site/manual/xspe-hooks
+```
+
 `manual/xspe-progress/` is xspe's progress map, linked from the main page and the xspe models' page: how far xspe
 is, measured from its tree by `tools/gen-progress.py` (its modules in `tools/progress/`, the rule table
 `rules.py`): an overview (the ISAs' forms with semantics, the machines' components and known OS functions, as a

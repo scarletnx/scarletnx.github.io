@@ -3205,7 +3205,8 @@ def main(argv):
         if srows:
             sys_html = ('<h2 id="sys">System interfaces</h2>\n<p>The machines\' interfaces to their software, from '
                         '<code>src/sys/</code>: services and their commands, system calls, the libraries\' functions by '
-                        'NID, hooks. <a href="sys/">All of them</a>.</p>\n'
+                        'NID, hooks. <a href="sys/">All of them</a>; each system\'s hooks by status: '
+                        '<a href="../xspe-hooks/">xspe hooks</a>.</p>\n'
                         '<table class="fields"><tr><th>Interface</th><th>Entries</th><th>What</th></tr>' + ''.join(
                             f'<tr><td><a href="{href}">{html.escape(t)}</a></td><td>{"" if n is None else n}</td>'
                             f'<td>{html.escape(w)}</td></tr>' for href, t, n, w in srows) + '</table>')
@@ -3213,7 +3214,8 @@ def main(argv):
             f'description in Common Lisp, lowered to C99 at build time. Every instruction set is described once, '
             f'from its specification, in its own folder of <code>src/isa/</code>; these are those models, each '
             f'definition with its encoding and its Lisp. How far each is, and each machine: the '
-            f'<a href="../xspe-progress/">progress map</a>.</p>\n'
+            f'<a href="../xspe-progress/">progress map</a>; what each system\'s HLE hooks: the '
+            f'<a href="../xspe-hooks/">hooks</a>.</p>\n'
             f'<p>Definitions: the forms of the sources, by instruction (a macro\'s expansion counted by what it '
             f'defines). Encodings: those with an encoding diagram, here or in their generated table. Table entries: '
             f'the rows of the generated tables (gen/). Not read: shown with their Lisp alone, each model\'s page says '
