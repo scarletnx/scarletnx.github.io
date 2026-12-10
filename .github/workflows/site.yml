@@ -1,7 +1,8 @@
 # The site made from its sources (tools/build-site.sh) and deployed to GitHub Pages from main: the ISA manuals,
 # the NVN API (tools/gen-manual.py) and the documentation (tools/gen-docs.py) from ScarletNX's main, the book from
-# book/ (tools/gen-book.py, which compiles and runs its programs), the xspe models (tools/gen-xspe.py) from
-# xspe's main. Every push and pull request builds and checks
+# book/ (tools/gen-book.py, which compiles and runs its programs), the xspe models (tools/gen-xspe.py) and xspe's
+# progress map (tools/gen-progress.py: its PNGs by rsvg-convert and GraphicsMagick, its history kept in the Actions
+# cache, keyed by the tool's sources) from xspe's main. Every push and pull request builds and checks
 # it; main deploys it, and again every day for ScarletNX's changes. Nothing made is committed. The repository's
 # Pages source is "GitHub Actions".
 #
@@ -35,6 +36,8 @@ jobs:
       - run: sh tests/check-notes.sh
       - run: sh tests/check-xspe.sh
       - run: sh tests/check-xspe-sys.sh
+      - run: sudo apt-get install -y --no-install-recommends librsvg2-bin graphicsmagick
+      - run: sh tests/check-progress.sh
       - run: sh tests/check-build.sh
       - uses: actions/checkout@v5
         with:
@@ -64,11 +67,20 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           sparse-checkout: |
-            src/isa
-            src/core
-            src/sys
+            src
+            tests/golden
+      # the progress map's history (one point a day of xspe's main): the days measured before, for this version of
+      # the tool; a new key each run so the cache follows the days, restored from the newest of the same tool
+      - uses: actions/cache@v4
+        with:
+          path: progress-cache
+          key: progress-${{ hashFiles('tools/progress/*.py') }}-${{ github.run_id }}
+          restore-keys: progress-${{ hashFiles('tools/progress/*.py') }}-
       - id: site
+        env:
+          XSPE_PROGRESS_HISTORY: progress-cache/history.json
         run: |
+          mkdir -p progress-cache
           status=0
           sh tools/build-site.sh ScarletNX _site xspe || status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"

@@ -5,7 +5,9 @@
 # IPC, the Android API and the driver bugs (tools/gen-manual.py, from a ScarletNX checkout) in manual/, ScarletNX's documentation
 # (tools/gen-docs.py, from its docs/) in manual/snx/, the book (tools/gen-book.py, from book/) in manual/cs-book/,
 # the dev notes (tools/gen-notes.py, from dd/) in manual/dd/, on the main page's line of them, and the xspe models
-# (tools/gen-xspe.py, from an xspe checkout, XSPE, ./xspe when not named) in manual/xspe/.
+# (tools/gen-xspe.py, from an xspe checkout, XSPE, ./xspe when not named) in manual/xspe/, and xspe's progress map
+# (tools/gen-progress.py, from the same checkout; its history kept in XSPE_PROGRESS_HISTORY when set) in
+# manual/xspe-progress/.
 # Then tools/check-site.py checks every page of it. Nothing it makes is committed: .github/workflows/site.yml runs
 # it and deploys OUT.
 #
@@ -45,6 +47,13 @@ python3 tools/gen-notes.py dd "$out"
 ran tools/gen-notes.py $? manual/dd
 python3 tools/gen-xspe.py "$xspe" "$out/manual/xspe"
 ran tools/gen-xspe.py $? manual/xspe
+# the progress map: its history from XSPE_PROGRESS_HISTORY (history.json, kept between runs) when it is set
+if [ -n "$XSPE_PROGRESS_HISTORY" ]; then
+    python3 tools/gen-progress.py "$xspe" "$out/manual/xspe-progress" --history "$XSPE_PROGRESS_HISTORY"
+else
+    python3 tools/gen-progress.py "$xspe" "$out/manual/xspe-progress"
+fi
+ran tools/gen-progress.py $? manual/xspe-progress
 
 # what the main page links to that nothing made
 for part in $(grep -o 'href="manual/[^"]*/"' index.html | sed 's/^href="//; s|/"$||' | sort -u); do

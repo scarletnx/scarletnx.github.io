@@ -89,3 +89,18 @@ python3 tools/gen-xspe.py ~/xspe _site/manual/xspe
 handlers), SVCs, nn and NVN hooks (demangled), the 3DS's services word by word, and the NIDs of the PS3, Vita, PS4,
 PS5 and PSP and the Xbox kernel's exports, each with its HLE status. `tests/check-xspe-sys.sh` checks it on a
 fixture.
+
+`manual/xspe-progress/` is xspe's progress map, linked from the main page and the xspe models' page: how far xspe
+is, measured from its tree by `tools/gen-progress.py` (its modules in `tools/progress/`, the rule table
+`rules.py`): an overview (the ISAs' forms with semantics, the machines' components and known OS functions, as a
+treemap of tiles split into cells), a detail map in one picture (every library, interface, module and instruction
+group, a cell each), badges, pages of the counts, and a history, one point a day of xspe's `main`. The pictures are
+SVG and PNG (`rsvg-convert`, then GraphicsMagick to 64 colours; the workflow installs both, and without them the
+pages show the SVGs); the pages are plain and small. The history (`history.json`) is kept between runs in the
+Actions cache, keyed by the tool's sources, so a day is measured once: `build-site.sh` reads and writes it where
+`XSPE_PROGRESS_HISTORY` says. Its page `about.html` says what each panel counts. `tests/check-progress.sh` checks
+the tool on its fixtures and on a small xspe made for it:
+
+```sh
+python3 tools/gen-progress.py ~/xspe _site/manual/xspe-progress --history ~/.cache/history.json
+```
