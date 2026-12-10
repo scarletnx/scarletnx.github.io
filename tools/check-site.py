@@ -25,8 +25,8 @@ BOOK_MATHJAX alone. Its pages read without them too: the TeX is plain text.
 
 The driver bugs (manual/driver-bugs/) are one table, which sort.js sorts by a column: a page up to 128 KB.
 
-The xspe models (manual/xspe/, tools/gen-xspe.py) show each definition's encoding diagram and its Lisp: a page up
-to 64 KB.
+The xspe models (manual/xspe/, tools/gen-xspe.py) show each definition's encoding diagram and its Lisp, and xspe's
+hooks (manual/xspe-hooks/, tools/gen-xspe-hooks.py) a system's groups of functions in tables: a page up to 64 KB.
 """
 import glob
 import html.parser
@@ -43,6 +43,7 @@ BOOK_MAX_BYTES = 64 * 1024
 DRIVER_BUGS = 'manual/driver-bugs/'  # its one table, sortable (sort.js), up to DRIVER_BUGS_MAX_BYTES
 DRIVER_BUGS_MAX_BYTES = 128 * 1024
 XSPE = 'manual/xspe/'  # the xspe models: diagrams and Lisp, up to XSPE_MAX_BYTES
+XSPE_HOOKS = 'manual/xspe-hooks/'  # xspe's hooks: tables of a group's functions, up to XSPE_MAX_BYTES
 XSPE_MAX_BYTES = 64 * 1024
 BOOK_MATHJAX = 'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js'
 
@@ -97,7 +98,7 @@ def check(path, root):
     book = ('/' + rel).find('/' + BOOK) >= 0
     page = Page(path, ('/' + rel).find('/' + MANUAL) >= 0, book)
     cap = (BOOK_MAX_BYTES if book else DRIVER_BUGS_MAX_BYTES if ('/' + rel).find('/' + DRIVER_BUGS) >= 0
-           else XSPE_MAX_BYTES if ('/' + rel).find('/' + XSPE) >= 0 else MAX_BYTES)
+           else XSPE_MAX_BYTES if any(('/' + rel).find('/' + p) >= 0 for p in (XSPE, XSPE_HOOKS)) else MAX_BYTES)
     if len(data) > cap:
         page.failures.append(f'{path}:1: {len(data)} bytes, over {cap}')
     page.feed(data.decode('utf-8', 'replace'))
