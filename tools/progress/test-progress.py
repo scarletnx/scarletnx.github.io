@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""tools/progress on small fixture trees (tests/check-progress.sh): the reader, the picks, the machines'
+components and function tables, the treemap, the SVGs, the history's cache and the pages' size. Prints OK,
+or each case that differs."""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True   # no __pycache__ in tools/
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import history   # noqa: E402
+import machines  # noqa: E402
+import pages     # noqa: E402
+import render    # noqa: E402
+import scan      # noqa: E402
+import sexp      # noqa: E402
+import treemap   # noqa: E402
+
+bad = 0
+
+
+def check(name, got, want):
+    global bad
+    if got != want:
+        bad += 1
+        print('FAIL %s: got %r, want %r' % (name, got, want))
+
+
+def tree(files):
+    root = tempfile.mkdtemp(prefix='xspe-progress-test-')
+    for path, text in files.items():
+        p = os.path.join(root, path)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w') as f:
+            f.write(text)
+    return root
+
+
+# ---- the reader
+forms = sexp.read('''; a comment
+#| a block #| nested |# comment |#
+(defx Foo "a (string" #\\( #\\Space 'q `(a ,b ,@c) #'f #+ctil (only) #-ctil (other) |Bar Baz|)
+(open''')
+check('reader forms', len(forms), 2)
+f = forms[0]
+check('reader symbol case', f[1], 'foo')
+check('reader string', (f[2], isinstance(f[2], sexp.Str)), ('a (string', True))
+check('reader quote', f[5], ['quote', 'q'])
+check('reader quasi', f[6], ['quasi', ['a', ['unquote', 'b'], ['splice', 'c']]])
+check('reader function', f[7], ['function', 'f'])
+check('reader features keep both', f[8:10], [['only'], ['other']])
+check('reader bars', f[10], 'Bar Baz')
+check('reader open form closed', forms[1], ['open'])
+check('reader package prefix', sexp.symbol('core:reg'), 'reg')
+
+# ---- the picks of an ISA: a table in gen/, semantics by name, a file files.cmake does not load
+root = tree({
+    'src/isa/toy/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/gen/enc.lisp\n'
+                               '    ${CMAKE_CURRENT_LIST_DIR}/sem.lisp ${CMAKE_CURRENT_LIST_DIR}/model/${M}.lisp)\n',
+    'src/isa/toy/gen/enc.lisp': '(deftoyenc add "0") (deftoyenc sub "1") (deftoyenc mul-32 "2") (deftoyenc mul-64 "3")\n'
+                                '(deftoyenc div "4") (deftoyenc nop "5") (deftoyenc halt "6")\n',
+    'src/isa/toy/sem.lisp': '(deftoy add (:doc "add") (set-reg gpr 0 1))\n'
+                            '(deftoy sub (:unread "not read"))\n'
+                            '(deftoyw mul (w) (* w 2))\n'
+                            '(deftoy div (raise :not-described))\n'
+                            '(defmacro deftoyw (n) `(deftoy ,n))\n'
+                            '(defun step () (case op (nop 0)))\n',
+    'src/isa/toy/model/one.lisp': '(deftoy halt (stop))\n',
+    'src/isa/toy/gen/stubs.lisp': '(deftoy sub (todo))\n',
+})
+t = scan.Tree(root)
+rule = {'forms': [{'def': 'deftoyenc', 'files': ['gen/enc.lisp']}],
+        'sem': [{'def': 'deftoy', 'without': [':unread'], 'refused': [['raise', ':not-described']]},
+                {'def': 'deftoyw', 'suffix': ['-32', '-64']},
+                {'mention': True, 'files': ['sem.lisp'], 'skip': ['deftoy', 'deftoyw', 'defmacro']}]}
+m = scan.measure_isa(t, 'toy', rule)
+check('isa forms in table order', m['forms'], ['add', 'sub', 'mul-32', 'mul-64', 'div', 'nop', 'halt'])
+check('isa done', sorted(m['done']), ['add', 'halt', 'mul-32', 'mul-64', 'nop'])
+check('isa loaded files', sorted(t.loaded('src/isa/toy')), ['gen/enc.lisp', 'model/*.lisp', 'sem.lisp'])
+check('isa one file: one group', set(m['groups'].values()), {''})
+g = scan.measure_isa(t, 'toy', dict(rule, groups=[{'def': 'deftoyenc', 'files': ['gen/enc.lisp'], 'group': 2,
+                                                    'group_re': '^([0-3])'}]))
+check('isa groups by argument', [g['groups'][f] for f in g['forms']], ['0', '1', '2', '3', '', '', ''])
+m = scan.measure_isa(t, 'toy', {'forms': [{'def': 'deftoy'}], 'all': True})
+check('isa all: a template name is no form', sorted(m['forms']), ['add', 'div', 'halt', 'sub'])
+rows = tree({'src/isa/tab/files.cmake': '',
+             'src/isa/tab/ops.lisp': "(defparameter *optab* '((0 nop 1) (1 push 2) (2 pop 1)))\n"
+                                     '(tabops x (a 1) (b 2))\n(defop "LOAD_~D" (0 1 2) (load))\n'})
+t2 = scan.Tree(rows)
+check('pick named col', scan.pick(t2, 'src/isa/tab', {'def': 'defparameter', 'named': '*optab*', 'arg': 2,
+                                                      'col': 1}), ['nop', 'push', 'pop'])
+check('pick rest col', scan.pick(t2, 'src/isa/tab', {'def': 'tabops', 'arg': 2, 'rest': True, 'col': 0}), ['a', 'b'])
+check('pick pattern', scan.pick(t2, 'src/isa/tab', {'def': 'defop', 'pattern': True}),
+      ['load_0', 'load_1', 'load_2'])
+shutil.rmtree(rows)
+shutil.rmtree(root)
+
+# ---- machines: components, a skeleton, a shared area, a function table
+
+
+class Rules:
+    COMPONENTS = [dict(key='cpu', label='CPU', cmake=['XSPE_MACHINE_CPU'], guest_kinds=['cpu']),
+                  dict(key='video', label='video', guest_kinds=['gpu'], calls=['present']),
+                  dict(key='input', label='input', calls=['hid-']),
+                  dict(key='storage', label='storage', areas=['dev/blk'], paths=['*/fs.lisp']),
+                  dict(key='loader', label='loader', defines=['machine-boot']),
+                  dict(key='os', label='OS', cmake=['XSPE_MACHINE_HLE_AREAS'])]
+    FUNCTIONS = {'base': [dict(name='calls', source='src/sys/base/gen/t.lisp',
+                               table=dict(def_='defdecl', files=['base/gen/t.lisp'], arg=2),
+                               impl=[dict(def_='defimpl', files=['**/*.lisp'], arg=1)]),
+                          dict(name='ipc', source='src/sys/base/gen/i.lisp',
+                               table=dict(kind='commands', def_='defiface', files=['base/gen/i.lisp']),
+                               impl=[dict(kind='service', def_='defservice', files=['**/*.lisp'])])]}
+
+
+root = tree({
+    'src/sys/one/machine.cmake': '# a machine\nset(XSPE_GUESTS toy)\nset(XSPE_MACHINE_BASE sys/base)\n'
+                                 'set(XSPE_MACHINE_HLE_AREAS sys/base)\nif(X)\n  message(FATAL_ERROR "no (x")\nendif()\n',
+    'src/sys/one/main.lisp': '(defun machine-boot () (hid-pad-buttons 0))\n',
+    'src/sys/two/machine.cmake': '# a skeleton\nmessage(FATAL_ERROR "XSPE_MACHINE=two is a skeleton (the CPU\'s "\n'
+                                 '    "ISA is not in xspe)")\n',
+    'src/sys/two/main.lisp': '(defun machine-boot () 0)\n',
+    'src/sys/base/fs.lisp': '(defimpl foo () 0)\n(defservice p "nn::I" (open 0))\n',
+    'src/sys/base/gen/t.lisp': '(defdecl 1 foo "Foo") (defdecl 2 bar "Bar") (defdecl 3 foo "again")\n',
+    'src/sys/base/gen/i.lisp': '(defiface "nn::I" :commands ((0 open "Open") (1 close "Close")))\n',
+})
+t = scan.Tree(root)
+ms, shared, funcs = machines.measure_machines(t, Rules, {'toy': 'cpu'})
+check('machine components', ms['one']['components'],
+      {'cpu': True, 'video': False, 'input': True, 'storage': True, 'loader': True, 'os': True})
+check('machine skeleton', (ms['one']['skeleton'], ms['two']['skeleton']), (False, True))
+check('skeleton all grey', any(ms['two']['components'].values()), False)
+check('shared area', shared, {'base': {'shared_by': ['one']}})
+check('function table', funcs['base'][0]['cells'], [('foo', True), ('bar', False)])
+check('ipc commands', funcs['base'][1]['cells'], [('nn::I Open', True), ('nn::I Close', False)])
+check('ipc command groups', funcs['base'][1]['groups'], ['nn::I', 'nn::I'])
+shutil.rmtree(root)
+
+# ---- the NID, module and numbered tables (orbis's, the PS3's) and the string implementations
+check('orbis nid', machines.orbis_nid('sceKernelUsleep'), '1jfXLRVzisc')
+
+
+class Rules2:
+    COMPONENTS = {}
+    FUNCTIONS = {'lib': [
+        dict(name='NIDs', table=dict(kind='library', def_='deflib', files=['lib/gen/*.lisp']),
+             impl=[dict(kind='strings', nid=True, args=2, def_='defhle', files=['lib/*.lisp']),
+                   dict(kind='strings', nid=True, args=1, def_='defpair', files=['lib/*.lisp'])]),
+        dict(name='funcs', table=dict(kind='module', def_='defmod', files=['lib/gen/*.lisp']),
+             impl=[dict(kind='strings', args='rest', def_='defok', files=['lib/*.lisp'])]),
+        dict(name='calls', table=dict(kind='numbered', def_='defcalls', files=['lib/gen/*.lisp'], fixed='calls'),
+             impl=[dict(kind='strings', args=2, def_='defcall', files=['lib/*.lisp'])])]}
+
+
+root = tree({
+    'src/sys/lib/gen/t.lisp': '(deflib "libA" ("1jfXLRVzisc" "sceKernelUsleep") ("AAAAAAAAAAA" nil) ("BBBBBBBBBBB" nil))\n'
+                              '(deflib "libB" ("%s" "b") ("CCCCCCCCCCC" nil))\n'
+                              '(defmod "m1" "f" "g") (defmod "m2" "h")\n(defcalls (1 "one") (2 "two"))\n'
+                              % machines.orbis_nid('b'),
+    'src/sys/lib/h.lisp': '(defhle "x" "sceKernelUsleep" ()) (defhle "x" "#AAAAAAAAAAA" ())\n'
+                          '(defpair ("b" "zz") ()) (defok "g" "h") (defcall 2 "two" ())\n',
+})
+t = scan.Tree(root)
+_, _, funcs = machines.measure_machines(t, Rules2, {})
+check('nid table', funcs['lib'][0]['cells'], [('libA sceKernelUsleep', True), ('libA AAAAAAAAAAA', True),
+                                              ('libA BBBBBBBBBBB', False), ('libB b', True), ('libB CCCCCCCCCCC', False)])
+check('nid groups', funcs['lib'][0]['groups'], ['libA', 'libA', 'libA', 'libB', 'libB'])
+check('module table', (funcs['lib'][1]['cells'], funcs['lib'][1]['groups']),
+      ([('m1 f', False), ('m1 g', True), ('m2 h', True)], ['m1', 'm1', 'm2']))
+check('numbered table', (funcs['lib'][2]['cells'], funcs['lib'][2]['groups']),
+      ([('one', False), ('two', True)], ['calls', 'calls']))
+shutil.rmtree(root)
+
+# ---- the treemap: the rectangles tile the space, areas in proportion
+sizes = [6, 6, 4, 3, 2, 2, 1]
+rects = treemap.squarify(sizes, 0, 0, 6, 4)
+check('treemap area', round(sum(w * h for _, _, w, h in rects), 6), 24.0)
+check('treemap proportions', [round(w * h, 6) for _, _, w, h in rects], [6.0, 6.0, 4.0, 3.0, 2.0, 2.0, 1.0])
+check('treemap inside', all(x >= -1e-9 and y >= -1e-9 and x + w <= 6 + 1e-9 and y + h <= 4 + 1e-9
+                            for x, y, w, h in rects), True)
+check('treemap first row', [tuple(round(v, 6) for v in r) for r in rects[:2]], [(0, 0, 3, 2), (0, 2, 3, 2)])
+
+# ---- the SVG: headings, both colour schemes, a hover title per tile; the badge
+tiles = [{'label': 'toy', 'done': 1, 'total': 3, 'title': 'toy: 1/3', 'todo': ['b', 'c']},
+         {'label': 'none', 'done': 0, 'total': 0, 'title': 'none', 'todo': []}]
+svg = render.svg([{'title': 'Toys', 'sections': [{'title': 'Small', 'tiles': tiles}]}])
+check('svg heading', 'Toys: 33.33% (1/3)' in svg, True)
+check('svg dark scheme', '@media (prefers-color-scheme:dark)' in svg, True)
+check('svg title', svg.count('<title>'), 1)
+check('badge', '50.0%' in render.badge('ISAs', '50.0%', 50.0), True)
+
+# ---- the history: one point a day from the first-parent commits, measured once
+root = tree({'src/a.lisp': '(x)\n'})
+env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t',
+           GIT_COMMITTER_EMAIL='t@t', TZ='UTC')
+
+
+def run(*args, date=None):
+    e = dict(env, GIT_COMMITTER_DATE=date, GIT_AUTHOR_DATE=date) if date else env
+    subprocess.run(['git', '-C', root] + list(args), check=True, capture_output=True, env=e)
+
+
+run('init', '-q', '-b', 'main')
+run('add', '.')
+run('commit', '-q', '-m', 'one', date='2026-01-01T10:00:00Z')
+with open(os.path.join(root, 'src/b.lisp'), 'w') as f:
+    f.write('(y)\n')
+run('add', '.')
+run('commit', '-q', '-m', 'two', date='2026-01-01T20:00:00Z')
+with open(os.path.join(root, 'src/c.lisp'), 'w') as f:
+    f.write('(z)\n')
+run('add', '.')
+run('commit', '-q', '-m', 'three', date='2026-01-03T09:00:00Z')
+calls = []
+
+
+def fake(tree_root):
+    n = len([x for x in os.listdir(os.path.join(tree_root, 'src'))])
+    calls.append(n)
+    return {'totals': {'isas': [n, 3], 'machines': [0, 1], 'components': [0, 1], 'functions': [0, 0]}}
+
+
+cache = os.path.join(root, 'history.json')
+pts = history.update(root, cache, 'main', measure=fake)
+check('history days', [(p['date'], p['isas']) for p in pts], [('2026-01-01', [2, 3]), ('2026-01-03', [3, 3])])
+pts = history.update(root, cache, 'main', measure=fake)
+check('history cached', calls, [2, 3])
+check('history chart', history.chart(pts).count('<circle'), 4)
+many = [dict(pts[0], date='2026-%02d-%02d' % (1 + i // 28, 1 + i % 28)) for i in range(400)]
+check('history page small', len(pages.history(many, True)) < 16 * 1024, True)
+shutil.rmtree(root)
+
+print('OK' if not bad else '%d failed' % bad)
+sys.exit(1 if bad else 0)

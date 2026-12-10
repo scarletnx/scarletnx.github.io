@@ -1,0 +1,128 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- the body of the progress map's about.html (tools/progress/pages.py adds the head and the links) -->
+<h1>xspe progress: what it counts</h1>
+<p>The map is measured from xspe's tree by <code>tools/gen-progress.py</code> and its modules in
+<code>tools/progress/</code> (Python 3, the standard library only), every time the site is made. Nothing in it is
+typed by hand: each count comes from a table in xspe's repository, and the rule table
+(<code>tools/progress/rules.py</code>) says which. Nothing it makes is committed, here or in xspe.</p>
+<ul>
+<li><a href="#read">How to read it</a></li>
+<li><a href="#isas">The ISAs panel</a></li>
+<li><a href="#components">Components</a></li>
+<li><a href="#functions">OS functions</a></li>
+<li><a href="#detail">The detail map</a></li>
+<li><a href="#rules">The rules</a></li>
+<li><a href="#approx">What is approximate</a></li>
+<li><a href="#making">Making it</a></li>
+<li><a href="#refs">References</a></li>
+</ul>
+
+<h2><a name="read">How to read it</a></h2>
+<p>Each panel has a heading <i>Title: P% (done/total)</i>, and each section in it one of its own. A tile is one ISA,
+one machine or one table of functions, split into cells: green cells are done, grey ones still to do (the done cells
+first). A tile's area is its number of cells, within its section. In the SVG, hold the pointer on a tile for its name,
+its counts and its rule's note; the SVG has light and dark colours.</p>
+
+<h2><a name="isas">The ISAs panel</a></h2>
+<p>One tile for each folder of xspe's <code>src/isa</code>, one cell for each instruction form of the ISA's table:
+the specification's encodings (a <code>gen/</code> table made from an outside source where there is one, such as
+A64's from the Sail or x86's SDM rows), or for a command set its commands, packets or methods. A cell is green when
+the form has semantics: the description executes it. An ISA described only as a host or a GPU target (encodings with
+no semantics) is all grey. The ISAs are in three sections by size (700 forms and more, 100 to 699, fewer), each its
+own treemap, so a small ISA stays readable beside A64's or RDNA's thousands of forms.</p>
+
+<h2><a name="components">Components</a></h2>
+<p>One tile for each machine (a folder of <code>src/sys</code> with a <code>machine.cmake</code>), one cell for each
+of a fixed list: CPU, GPU / video, audio, input, storage, loader, OS / HLE. A component is there when a test on the
+machine's <code>machine.cmake</code> and on the Lisp of its folder and of the areas it names holds: a guest ISA of
+that kind, a call into the shared state of that part (the presenter, the audio state, the input state), a block
+device or a file system, the machine's <code>machine-boot</code>, HLE or service areas (<code>COMPONENTS</code> in
+<code>rules.py</code>). A skeleton (a <code>machine.cmake</code> that stops the configure step) is all grey.</p>
+
+<h2><a name="functions">OS functions</a></h2>
+<p>One tile for each committed table of a system's functions, one cell for each function; a cell is green when an
+HLE answers it. The universe is the table, never the implementations: a system with no committed table shows its
+components only. A shared area (Horizon, for nx and ounce; Orbis, for ps4 and ps5) is counted once.</p>
+<table border="1" cellpadding="2">
+<tr><th>System</th><th>Table (xspe)</th><th>Answered by</th></tr>
+<tr><td>Horizon</td><td>the SVCs, <code>src/sys/horizon/gen/svc.lisp</code></td><td>a <code>defsvc</code></td></tr>
+<tr><td>Horizon</td><td>the IPC interfaces' commands, <code>src/sys/horizon/ipc/gen/ifaces.lisp</code></td><td>a clause of that interface's <code>defservice</code></td></tr>
+<tr><td>Horizon</td><td>the nn hooks, <code>src/sys/horizon/nn/gen/hooks.lisp</code></td><td>a <code>defhook</code> of the entry's <code>:handler</code></td></tr>
+<tr><td>Vita</td><td>the functions by NID, <code>src/sys/vita/gen/nid.lisp</code></td><td>a <code>defvhle</code> or <code>defvhle-nid</code></td></tr>
+<tr><td>Xbox</td><td>the kernel's exports, <code>src/sys/xbox/kernel/gen/exports.lisp</code></td><td>a <code>defkernel</code> or <code>defkdata</code></td></tr>
+<tr><td>3DS</td><td>the generated IPC interfaces, <code>src/sys/ctr/ipc/gen/ifaces.lisp</code></td><td>a <code>defctr-service</code> or <code>defctr-command</code></td></tr>
+<tr><td>Orbis (PS4, PS5)</td><td>the libraries' functions by NID, <code>src/sys/orbis/gen/nids.lisp</code> (from AnyPS5's and KytyPS5's tables)</td><td>an HLE of a name with that NID: <code>defhle</code>, <code>defhle-fp</code>, <code>defhle-object</code> and the wrappers that expand to them; a <code>"#NID"</code> name is the NID; <code>defhle-todo</code> does not count</td></tr>
+<tr><td>PS3</td><td>the PRX modules' functions, <code>src/sys/ps3/gen/funcs.lisp</code> (from RPCS3's tables)</td><td>a <code>defhle</code> of that name</td></tr>
+<tr><td>PS3</td><td>LV2's named system calls, the same file</td><td>a <code>deflv2</code> of that name</td></tr>
+</table>
+<p>Orbis's universe is every function the two projects name, the system's own libraries (WebKit's, the browser's)
+among them, so its percentage is low by design. A table of more than 5000 entries lists no names left in
+<code>progress.json</code>, only its groups' counts.</p>
+
+<h2><a name="detail">The detail map</a></h2>
+<p>One picture, <code>detail.svg</code> and its PNG, 1600 pixels wide: the overview first, then a panel of every
+function table and a panel of every ISA. There a tile is a group and a cell is 6 pixels (5 of colour, a line of the
+background) at a fixed size, so each cell and each label reads at 100%: the tiles are packed bottom-left, each at
+the lowest place it fits, and so are the sections. A tile's label is its group and <i>done/total</i>.</p>
+<ul>
+<li>A function table's groups: the interface (Horizon's IPC, the 3DS's), the library (Orbis, Vita), the module (the
+PS3's PRX), the hook family (Horizon's nn hooks), the leading word of an Xbox kernel export (<code>Ke</code>,
+<code>Mm</code>, <code>Rtl</code>); one group for the SVCs and for LV2's system calls.</li>
+<li>An ISA's groups: what its table gives (the rule's <code>groups</code>: an argument or a keyword of the table's
+definitions, cut by a regular expression): the encoding class (rdna, gcn; spirv's instruction class; ia64's unit
+type; hexagon's class), the unit (mali), the extension (alpha, rv64), the instruction set (a32's A32/T32/T16; mips's
+and sh's processor), the A64 Sail's class, the interface (dx12, mtl), the method class (rsx). With none, an ISA whose
+forms come from several files is grouped by file (x86's <code>gp</code>, <code>sse</code>, <code>avx</code>); one of
+a single group is a tile of the last section.</li>
+</ul>
+<p>The PNGs are made by <code>rsvg-convert</code> when it is installed, and reduced to 64 colours by GraphicsMagick's
+<code>gm</code> when that is (the labels' anti-aliasing triples their size); with no <code>rsvg-convert</code> the
+pages show the SVGs.</p>
+
+<h2><a name="rules">The rules</a></h2>
+<p><code>tools/progress/rules.py</code> has one entry for each ISA with a one-line comment: which definition gives the
+forms (the table, the total), which give the semantics, and a note where the rule is approximate. A small reader
+(<code>sexp.py</code>) reads the Lisp into lists without evaluating it; a pick takes the names of a definition, with
+the filters the header of <code>rules.py</code> lists: an argument's position, the rows of a table, prefixes and
+suffixes a macro adds, options that refuse a form, or a name the semantics files mention. By default a pick reads
+the files the ISA's <code>files.cmake</code> loads, so a scaffold that is not loaded counts for nothing. ISAs that
+select encodings by data (IA-64) or make names in loops at expansion time (m68k, VAX) are measured by
+<code>custom.py</code>. When a description changes its macros, its entry must follow:
+<code>tests/check-progress.sh</code> checks the tool, not the counts.</p>
+
+<h2><a name="approx">What is approximate</a></h2>
+<p>The map counts names, not the run: a form whose semantics refuse only some of its cases is green, and a macro's
+expansion is not seen except where the rule repeats it.</p>
+<ul>
+<li>The GPU shader ISAs (rdna, gcn, adreno, mali, i915) count lane (ALU) semantics only.</li>
+<li>Some tables are only what the repository holds (dxil's and dxbc's opcode subsets; ppc), and some ISAs' definitions
+are their own table (cbc, cuda, air, pm4, spu, m6502, gbsm83, mme, psxgpu, rdp, ndsgx, vu, gxm): all green by
+construction.</li>
+<li>rsx and nv2a count a store-only method as done when code reads it.</li>
+<li>hexagon's refused forms are read from xspe's refusal goldens (<code>tests/golden/hexagon_refusals_v*.out</code>).</li>
+<li>Orbis counts by NID, whatever the library; names no table holds (xspe's own calls) are not counted.</li>
+<li>No count: gx, nds2d, z80 (no table of their forms); the machines and areas the <a href="machines.html">machines
+page</a> lists as not counted.</li>
+</ul>
+
+<h2><a name="making">Making it</a></h2>
+<pre>
+python3 tools/gen-progress.py ~/xspe _site/manual/xspe-progress --history CACHE/history.json
+sh tests/check-progress.sh
+</pre>
+<p><code>tools/build-site.sh</code> runs it as a part of its own (a failure is a page in its place). The history
+takes, for each day, the last first-parent commit of xspe's <code>main</code> that day (UTC), unpacks its
+<code>src</code> with <code>git archive</code> into a scratch folder and measures it as the tree is measured;
+<code>history.json</code> keeps the points with a hash of the tool's sources, so a day is measured once and a change
+of the rules measures every day again. The site's workflow keeps it between runs in the Actions cache.</p>
+
+<h2><a name="refs">References</a></h2>
+<ul>
+<li>[SQUARIFY] Mark Bruls, Kees Huizing, Jarke J. van Wijk, "Squarified Treemaps", in <i>Data Visualization 2000</i>
+(Proceedings of the Joint Eurographics and IEEE TCVG Symposium on Visualization), Springer, 2000, pp. 33-42,
+doi:<a href="https://doi.org/10.1007/978-3-7091-6783-0_4">10.1007/978-3-7091-6783-0_4</a>: the overview's layout.</li>
+<li>[ANYPS5] AnyPS5, <a href="https://github.com/boykopovar/AnyPS5">github.com/boykopovar/AnyPS5</a>, commit
+<code>4c882c3a942a3dabbae1870bf67145efe9734c2b</code> (2026-12-08), GPL-2.0-only: the idea and the look of a progress
+map (a treemap of tiles split into green and grey cells, a heading per panel). Only the idea: the code is the
+site's own.</li>
+</ul>
