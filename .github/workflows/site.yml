@@ -36,7 +36,11 @@ jobs:
       - run: sh tests/check-notes.sh
       - run: sh tests/check-xspe.sh
       - run: sh tests/check-xspe-sys.sh
-      - run: sudo apt-get install -y --no-install-recommends librsvg2-bin graphicsmagick
+      # the runner's package lists are not the archive's (empty or stale in its image): read them first, or apt
+      # knows the packages by name alone and has no candidate to install
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends librsvg2-bin graphicsmagick
       - run: sh tests/check-progress.sh
       - run: sh tests/check-build.sh
       - uses: actions/checkout@v5
