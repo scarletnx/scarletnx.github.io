@@ -366,8 +366,9 @@ def ctr_ipc(p):
                 i['schema'] = n
                 schema[i['name']] = i
     lisp = lisp_files(root, 'sys/ctr')
-    gen_names, own, bodies, hand = {}, {}, {}, {}
-    for f, s, start, end in defs(root, lisp, {'defctr-interface', 'defctr-service', 'defctr-command', 'ctr-alias'}):
+    gen_names, own, bodies, proto, hand = {}, {}, {}, {}, {}
+    for f, s, start, end in defs(root, lisp, {'defctr-interface', 'defctr-service', 'defctr-command',
+                                              'defctr-raw-command', 'ctr-alias'}):
         h = gx.head(f)
         if h == 'defctr-interface':
             k = kw(f, 2)
@@ -379,12 +380,21 @@ def ctr_ipc(p):
                 own.setdefault(str(f[1]) + '\0gen', ([str(x) for x in k.get(':services', [])], s.rel, s.line(start)))
         elif h == 'defctr-service':
             bodies[(str(f[1]), str(f[2]).lower())] = (s.rel, s.line(start))
-        elif h == 'defctr-command':
+        elif h == 'defctr-raw-command' or (h == 'defctr-command' and len(f) >= 4 and isinstance(f[3], list)):
             hand.setdefault(str(f[1]), []).append((f[2], f[3], s.rel, s.line(start)))
+        elif h == 'defctr-command' and len(f) >= 4:
+            # (defctr-command "interface" ID "Name" :args (...) :outs (...) :out-handles (...) body...)
+            opts, i = {}, 4
+            while i + 1 < len(f) and isinstance(f[i], str) and f[i].startswith(':'):
+                opts[f[i]] = f[i + 1]
+                i += 2
+            has_body = i < len(f)
+            proto.setdefault(str(f[1]), []).append((f[2], str(f[3]), opts, has_body, s.rel, s.line(start)))
         elif h == 'ctr-alias':
             own.setdefault(str(f[2]) + '\0alias', ([], s.rel, s.line(start)))[0].append(str(f[1]))
     names = list(schema) + [n for n in own if '\0' not in n and n not in schema] + \
-        [n for n in hand if n not in schema and n not in own]
+        [n for n in proto if n not in schema and n not in own] + \
+        [n for n in hand if n not in schema and n not in own and n not in proto]
 
     def ports(n):
         ps = schema[n]['ports'] if n in schema else own.get(n, ([], 0, 0))[0]
@@ -398,12 +408,23 @@ def ctr_ipc(p):
         h, r, t = table(['Word', 'Contents'], [['' if k is None else k, w] for k, w in ws])
         return h + ''.join(r) + t
 
+    def fmt_params(items):
+        parts = []
+        for it in (items if isinstance(items, list) else []):
+            if isinstance(it, list) and it:
+                parts.append(' '.join(str(x) for x in it))
+            else:
+                parts.append(str(it))
+        return ', '.join(f'<code>{esc(x)}</code>' for x in parts)
+
     total, rows = 0, []
-    names = [n for n in names if n in schema or n in hand or ports(n)]  # not ipc.lisp's stand-in (no service, no command)
+    names = [n for n in names if n in schema or n in proto or n in hand or ports(n)]  # not ipc.lisp's stand-in (no service, no command)
     for n in names:
         i = schema.get(n)
         blocks, nbody = [], 0
+        seen_cids = set()
         for c in (i['cmds'] if i else []):
+            seen_cids.add(c['id'])
             rq, rs, req, resp, _ = gm.ctr_wire(c, types)
             lname = gen_names.get((n, c['id']))
             b = bodies.get((n, lname)) if lname else None
@@ -420,15 +441,35 @@ def ctr_ipc(p):
                 blk.append(f'<p>Marked {esc(", ".join(c["decorators"]))}.</p>')
             blk.append('<h3>Request</h3>' + words(req) + '<h3>Response</h3>' + words(resp))
             blocks.append('\n'.join(blk))
+        for cid, cname, opts, has_body, rel, line in sorted(
+                proto.get(n, []), key=lambda x: x[0] if isinstance(x[0], int) else 0):
+            if cid in seen_cids:
+                continue
+            nbody += bool(has_body)
+            cid_s = f'0x{cid:x}' if isinstance(cid, int) else str(cid)
+            parts = [f'<h2 id="{esc(cname)}">{esc(cname)} {p.link(rel, line)}</h2>',
+                     f'<p class="bits">command {esc(cid_s)} (DEFCTR-COMMAND)</p>']
+            if not has_body:
+                parts.append('<p>No body: answered by <code>IPC-TODO</code>.</p>')
+            for label, kwk in (('Arguments', ':args'), ('Outputs', ':outs'), ('Output handles', ':out-handles')):
+                if opts.get(kwk):
+                    parts.append(f'<p>{label}: {fmt_params(opts[kwk])}.</p>')
+            blocks.append('\n'.join(parts))
         for cid, counts, rel, line in sorted(hand.get(n, []), key=lambda x: x[0] if isinstance(x[0], int) else 0):
             nbody += 1
-            normal, translate = counts[0], counts[1]
-            hdr = cid << 16 | normal << 6 | translate
-            blocks.append(f'<h2 id="cmd-{cid:x}">Command 0x{cid:x} {p.link(rel, line)}</h2>'
-                          f'<p class="bits">response 0x{hdr:08x}: {normal} normal words (the result included), '
-                          f'{translate} translated</p><p>Written by hand (DEFCTR-COMMAND): the body reads the request '
-                          f'with <code>(in WORD)</code> and writes the reply with <code>(out WORD VALUE)</code>; no '
-                          f'schema lays out its words.</p>')
+            if (isinstance(cid, int) and isinstance(counts, list) and len(counts) >= 2
+                    and isinstance(counts[0], int) and isinstance(counts[1], int)):
+                normal, translate = counts[0], counts[1]
+                hdr = cid << 16 | normal << 6 | translate
+                blocks.append(f'<h2 id="cmd-{cid:x}">Command 0x{cid:x} {p.link(rel, line)}</h2>'
+                              f'<p class="bits">response 0x{hdr:08x}: {normal} normal words (the result included), '
+                              f'{translate} translated</p><p>Written by hand (DEFCTR-RAW-COMMAND): the body reads the request '
+                              f'with <code>(in WORD)</code> and writes the reply with <code>(out WORD VALUE)</code>; no '
+                              f'schema lays out its words.</p>')
+            else:
+                cid_s = f'0x{cid:x}' if isinstance(cid, int) else str(cid)
+                blocks.append(f'<h2 id="cmd-{esc(cid_s)}">Command {esc(cid_s)} {p.link(rel, line)}</h2>'
+                              f'<p>Written by hand (DEFCTR-RAW-COMMAND).</p>')
         ncmd = len(blocks)
         total += ncmd
         ps = ports(n)

@@ -3127,8 +3127,43 @@ def model(site, xspe, isa, core):
                + (f'; {c.rows} entries of generated tables, {c.row_diagrams} with a diagram' if c.rows else '')
                + (f'; {c.facts} with their encoding or fields as a table' if c.facts else '')
                + (f'; {c.none} not read' if c.none else '') + '.')
-    body = (f'<h1>{html.escape(isa)}</h1>\n<p>{summary} <a href="{REPO}/tree/{site.commit or "main"}/src/isa/{isa}">'
-            f'src/isa/{isa}</a></p>\n<h2>Files</h2>\n{table}\n{unread}\n<h2>README</h2>\n{readme}')
+    head_body = (f'<h1>{html.escape(isa)}</h1>\n<p>{summary} <a href="{REPO}/tree/{site.commit or "main"}/src/isa/{isa}">'
+                 f'src/isa/{isa}</a></p>\n<h2>Files</h2>\n{table}\n{unread}')
+    body = f'{head_body}\n<h2>README</h2>\n{readme}' if readme else head_body
+    if readme and len(body.encode('utf-8')) > PAGE_MAX:
+        # split a long README onto its own page(s) so {isa}/index.html stays under check-site.py's 64 KB limit
+        parts = re.split(r'(?=<h2\b)', readme)
+        chunks, cur, size = [], [], 0
+        for part in parts:
+            n = len(part.encode('utf-8'))
+            if cur and size + n > PAGE_MAX - 2048:
+                chunks.append(''.join(cur))
+                cur, size = [], 0
+            cur.append(part)
+            size += n
+        if cur:
+            chunks.append(''.join(cur))
+        id_page = {}
+        for k, ch in enumerate(chunks):
+            prel = 'readme.html' if k == 0 else f'readme-{k + 1}.html'
+            for aid in re.findall(r'\bid="([^"]+)"', ch):
+                id_page.setdefault(aid, prel)
+        for k, ch in enumerate(chunks):
+            prel = 'readme.html' if k == 0 else f'readme-{k + 1}.html'
+            ch = re.sub(r'href="#([^"]+)"',
+                        lambda mo, curp=prel: (f'href="#{mo.group(1)}"'
+                                               if id_page.get(mo.group(1), curp) == curp
+                                               else f'href="{id_page[mo.group(1)]}#{mo.group(1)}"'),
+                        ch)
+            nav = ''
+            if len(chunks) > 1:
+                nav = '<p class="nav">Page ' + ' '.join(
+                    (f'<b>{j + 1}</b>' if j == k else
+                     f'<a href="readme.html">{j + 1}</a>' if j == 0 else f'<a href="readme-{j + 1}.html">{j + 1}</a>')
+                    for j in range(len(chunks))) + '</p>'
+            rbody = f'<h1>{html.escape(isa)}: README</h1>\n{nav}\n{ch}\n{nav}'
+            site.page(f'{isa}/{prel}', f'{isa}: README', [(f'{isa}/', isa)], rbody)
+        body = f'{head_body}\n<h2>README</h2>\n<p><a href="readme.html">Read src/isa/{html.escape(isa)}/README.md</a></p>'
     site.page(f'{isa}/index.html', isa, [], body)
     STATS[isa] = c
     return c, first
