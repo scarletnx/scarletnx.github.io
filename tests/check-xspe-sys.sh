@@ -103,6 +103,22 @@ grep -q 'todo: known, no body' "$nid" || fail "no todo"
 grep -q '<td>3</td><td><code>sys_process_exit3</code>' "$out/ps3/nid/lv2.html" || fail "no lv2 syscall 3"
 cp tools/manual/manual.css "$tmp/site/manual/" 2>/dev/null
 python3 tools/check-site.py "$tmp/site" > "$tmp/check" || { cat "$tmp/check"; fail "check-site.py fails the pages"; }
+# valid 3DS defctr-command (prototype) and defctr-raw-command forms
+rm -f "$s/ctr/service/bad.lisp"
+cat > "$s/ctr/service/hid.lisp" <<'EOF'
+(defctr-interface "snx::ctr::hid" :services ("hid:USER") :commands ())
+(defctr-command "snx::ctr::hid" #xA "GetIPCHandles"
+  :outs ((count u32))
+  :out-handles ((memory copy))
+  0)
+(defctr-raw-command "snx::ctr::hid" #x10 (1 0) 0)
+EOF
+python3 -c "$driver" "$tmp/xspe" "$tmp/site3/manual/xspe" > "$tmp/log3" 2>&1 || { cat "$tmp/log3"; fail "valid ctr driver failed"; }
+[ "$(grep '^failed' "$tmp/log3")" = "failed" ] || { cat "$tmp/log3"; fail "valid ctr/ipc failed"; }
+grep -q 'GetIPCHandles' "$tmp/site3/manual/xspe/sys/ctr/ipc/hid_USER.html" || fail "defctr-command missing"
+grep -q 'response 0x00100040' "$tmp/site3/manual/xspe/sys/ctr/ipc/hid_USER.html" || fail "defctr-raw-command header missing"
+cp tools/manual/manual.css "$tmp/site3/manual/" 2>/dev/null
+python3 tools/check-site.py "$tmp/site3" > "$tmp/check3" || { cat "$tmp/check3"; fail "check-site.py fails valid ctr pages"; }
 python3 -c "$driver" "$tmp/empty" "$tmp/site2/manual/xspe" > "$tmp/log2" 2>&1 || { cat "$tmp/log2"; fail "no src/sys fails"; }
 [ "$(cat "$tmp/log2")" = "failed" ] || { cat "$tmp/log2"; fail "no src/sys isn't ([], [])"; }
 echo "check-xspe-sys: ok"
