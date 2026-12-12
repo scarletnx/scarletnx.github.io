@@ -18,6 +18,7 @@ import history   # noqa: E402
 import machines  # noqa: E402
 import pages     # noqa: E402
 import render    # noqa: E402
+import rules     # noqa: E402
 import scan      # noqa: E402
 import sexp      # noqa: E402
 import treemap   # noqa: E402
@@ -100,6 +101,59 @@ check('pick pattern', scan.pick(t2, 'src/isa/tab', {'def': 'defop', 'pattern': T
       ['load_0', 'load_1', 'load_2'])
 shutil.rmtree(rows)
 shutil.rmtree(root)
+
+# ---- custom measures: agx (direct + alias inheritance) and r700 (executor dispatch)
+agx_root = tree({
+    'src/isa/agx/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/gen/isa.lisp '
+                               '${CMAKE_CURRENT_LIST_DIR}/exec.lisp)\n',
+    'src/isa/agx/gen/isa.lisp':
+        '(defagx-insn "imadd" :group "imadd" :lengths (8) :exact (#x3F . #x1E))\n'
+        '(defagx-insn "imul" :alias t :lengths (8) :exact (#xFF . #x1E))\n'
+        '(defagx-insn "fadd" :group "f32" :lengths (8) :exact (#x3F . #x2A))\n'
+        '(defagx-insn "falias" :alias t :lengths (8) :exact (#xFF . #x2A))\n',
+    'src/isa/agx/exec.lisp': '(defagxsem "imadd" :lane (dst 0 0))\n',
+})
+am = scan.measure_isa(scan.Tree(agx_root), 'agx', rules.ISAS['agx'])
+check('agx forms', am['forms'], ['imadd', 'imul', 'fadd', 'falias'])
+check('agx done', sorted(am['done']), ['imadd', 'imul'])
+shutil.rmtree(agx_root)
+
+r7_root = tree({
+    'src/isa/r700/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/gen/enc.lisp '
+                                '${CMAKE_CURRENT_LIST_DIR}/alu.lisp ${CMAKE_CURRENT_LIST_DIR}/cf.lisp '
+                                '${CMAKE_CURRENT_LIST_DIR}/fetch.lisp)\n',
+    'src/isa/r700/gen/enc.lisp':
+        '(defr7enum alu_word1_op2_v2 (alu_inst) 0 op2_inst_add "add")\n'
+        '(defr7enum alu_word1_op2_v2 (alu_inst) 7 op2_inst_frexp_64 "64")\n'
+        '(defr7enum alu_word1_op2_v2 (alu_inst) 80 op2_inst_dot4 "dot4")\n'
+        '(defr7enum alu_word1_op3 (alu_inst) 16 op3_inst_muladd "mad")\n'
+        '(defr7enum alu_word1_op3 (alu_inst) 8 op3_inst_muladd_64 "mad64")\n'
+        '(defr7enum cf_word1 (cf_inst) 0 cf_inst_nop "nop")\n'
+        '(defr7enum cf_alu_word1 (cf_inst) 8 cf_inst_alu "alu")\n'
+        '(defr7enum cf_alloc_export_word1 (cf_inst) 39 cf_inst_export "exp")\n'
+        '(defr7enum vtx_word0 (vtx_inst) 0 vtx_inst_fetch "vtx")\n'
+        '(defr7enum tex_word0 (tex_inst) 5 tex_inst_get_number_of_samples "ns")\n'
+        '(defr7enum tex_word0 (tex_inst) 16 tex_inst_sample "smp")\n'
+        '(defr7enum mem_rd_word0 (mem_op) 0 mem_op_rd_scratch "scr")\n',
+    'src/isa/r700/alu.lisp':
+        '(defun r700-eval-op2-scalar (inst) (case inst (0 1) (t 0)))\n'
+        '(defun r700-alu-reduction-p (inst) (case inst ((80) 1) (t 0)))\n'
+        '(defun r700-eval-op3-scalar (inst) (case inst (16 1) (t 0)))\n',
+    'src/isa/r700/cf.lisp':
+        '(defun r700-step (st) (cond ((= kind 1) (r700-exec-alu-clause st)) '
+        '((= kind 2) (case cf-inst ((39) 1) (t 0))) (t (case cf-inst (0 nil) (t 0)))))\n',
+    'src/isa/r700/fetch.lisp':
+        '(defun r700-exec-vtx-clause (st) (case vinst (0 1) (t 0)))\n'
+        '(defun r700-exec-tex-clause (st) (cond ((and (>= tinst 16) (<= tinst 31)) 1) (t (r700-refuse st))))\n'
+        '(defun r700-exec-mem-op (st) (cond ((= mem-op 0) 1) (t (r700-refuse st))))\n',
+})
+rm = scan.measure_isa(scan.Tree(r7_root), 'r700', rules.ISAS['r700'])
+check('r700 done', sorted(rm['done']),
+      ['cf_inst_alu', 'cf_inst_export', 'cf_inst_nop', 'mem_op_rd_scratch',
+       'op2_inst_add', 'op2_inst_dot4', 'op3_inst_muladd', 'tex_inst_sample', 'vtx_inst_fetch'])
+check('r700 remaining', [f for f in rm['forms'] if f not in rm['done']],
+      ['op2_inst_frexp_64', 'op3_inst_muladd_64', 'tex_inst_get_number_of_samples'])
+shutil.rmtree(r7_root)
 
 # ---- machines: components, a skeleton, a shared area, a function table
 
