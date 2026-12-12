@@ -8,7 +8,7 @@ import os
 
 import render
 
-PAGES = ('index.html', 'isas.html', 'machines.html', 'history.html', 'about.html')
+PAGES = ('index.html', 'isas.html', 'machines.html', 'mame.html', 'history.html', 'about.html')
 HISTORY_ROWS = 60     # the history page's table: the newest days (history.json has them all)
 
 
@@ -36,24 +36,29 @@ def picture(name, have_png, alt, width):
 
 def nav():
     return ('<p><a href="./">Map</a> | <a href="detail.png">Detail map</a> (<a href="detail.svg">SVG</a>) | '
-            '<a href="isas.html">ISAs</a> | <a href="machines.html">Machines</a> | <a href="history.html">History</a> | '
+            '<a href="isas.html">ISAs</a> | <a href="machines.html">Machines</a> | '
+            '<a href="mame.html">MAME oracle</a> | <a href="history.html">History</a> | '
             '<a href="about.html">What it counts</a> | <a href="progress.json">progress.json</a></p>')
 
 
 def index(data, stamp, have_png, note=''):
     t = data['totals']
+    mt = data['mame']['totals']['all']
     rows = ''.join('<tr><td>%s</td><td align="right">%s</td><td align="right">%d/%d</td></tr>\n'
                    % (label, pc(*t[k]), t[k][0], t[k][1])
                    for k, label in (('isas', 'ISAs: forms with semantics'), ('machines', 'Machines: both below'),
                                     ('components', 'Machines\' components'), ('functions', 'Known OS functions')))
+    rows += ('<tr><td><a href="mame.html">MAME oracle catalog</a></td><td align="right">%s</td>'
+             '<td align="right">%d/%d</td></tr>\n' % (pc(*mt), mt[0], mt[1]))
     body = ('<h1>xspe progress</h1>\n<p>How far <a href="https://github.com/scarletnx/xspe">xspe</a> is, measured from '
             'its tree at <code>%s</code> by the site\'s <code>tools/gen-progress.py</code>, not typed by hand: '
             '<a href="about.html">what each panel counts</a>.</p>\n'
-            '<p><img src="badge-isas.svg" alt="ISAs %s"> <img src="badge-machines.svg" alt="machines %s"></p>\n'
+            '<p><img src="badge-isas.svg" alt="ISAs %s"> <img src="badge-machines.svg" alt="machines %s"> '
+            '<img src="badge-mame.svg" alt="MAME oracle %s"></p>\n'
             '%s\n<table border="1" cellpadding="3">\n<tr><th>panel</th><th>%%</th><th>done/total</th></tr>\n%s</table>\n'
             '<p>%s</p>\n<p>The <a href="detail.png">detail map</a> (<a href="detail.svg">SVG</a>): the same, then every '
             'library, interface, module and instruction group, a cell each.</p>\n%s%s'
-            % (esc(stamp), pc(*t['isas']), pc(*t['machines']), nav(), rows,
+            % (esc(stamp), pc(*t['isas']), pc(*t['machines']), pc(*mt), nav(), rows,
                picture('progress', have_png, 'The progress map: the ISAs\' forms with semantics, the machines\' '
                        'components and known OS functions', 1000),
                '' if have_png else '<p>No PNG this time: %s.</p>\n' % esc(note or 'no rsvg-convert where it was made'),
@@ -127,6 +132,43 @@ def history(points, have_png):
 def history_missing(why):
     return page('xspe progress by day', '<h1>xspe progress by day</h1>\n%s\n<p>Not made this time: %s.</p>'
                 % (nav(), esc(why)))
+
+
+def mame_page(data, stamp, have_png):
+    m = data['mame']
+    mt = m['totals']
+    summary = ''.join(
+        '<tr><td>%s<td align="right">%s<td align="right">%d/%d\n'
+        % (label, pc(*mt[k]), mt[k][0], mt[k][1])
+        for k, label in (('cpus', 'Classic CPUs / DSPs / MCUs (src/isa)'),
+                         ('devs', 'Shared chips (src/dev)'),
+                         ('boards', 'Iconic boards (src/sys)'),
+                         ('all', 'Total MAME oracle catalog')))
+
+    def section(title, items):
+        have = [it for it in items if it['done']]
+        todo = [it for it in items if not it['done']]
+        have_list = ', '.join('<code>%s</code>' % esc(it['id']) for it in have) or 'none'
+        todo_rows = ''.join('<tr><td><code>%s</code><td>%s\n' % (esc(it['id']), esc(it['label'])) for it in todo)
+        todo_html = ('<table border="1" cellpadding="2">\n<tr><th>id<th>description\n%s</table>' % todo_rows
+                     if todo_rows else '<p>All items in tree.</p>')
+        return ('<h2>%s (%d/%d)</h2>\n<p><b>In tree:</b> %s.</p>\n<p><b>Remaining (%d):</b></p>\n%s'
+                % (esc(title), len(have), len(items), have_list, len(todo), todo_html))
+
+    body = ('<h1>xspe progress: MAME oracle</h1>\n%s\n'
+            '<p>Measured automatically from <code>src/isa</code>, <code>src/dev</code> and active (non-skeleton) '
+            '<code>src/sys</code> machines at <code>%s</code> '
+            '(<a href="https://github.com/scarletnx/xspe/issues/1740">xspe#1740</a>). '
+            'The full list is also in <a href="progress.json">progress.json</a>.</p>\n'
+            '<p><img src="badge-mame.svg" alt="MAME oracle %s"></p>\n'
+            '<table border="1" cellpadding="3">\n<tr><th>group<th>%%<th>done/total\n%s</table>\n'
+            '<p>%s</p>\n%s\n%s\n%s'
+            % (nav(), esc(stamp), pc(*mt['all']), summary,
+               picture('mame', have_png, 'MAME oracle coverage: classic CPUs, shared chips and iconic boards', 1000),
+               section('Classic CPUs / DSPs / MCUs', m['cpus']),
+               section('Shared chips', m['devs']),
+               section('Iconic boards', m['boards'])))
+    return page('xspe progress: MAME oracle', body)
 
 
 def about():
