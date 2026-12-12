@@ -249,3 +249,198 @@ def x86(tree, base, rule):
                     if isinstance(r, list) and r and symbol(r[0]) and symbol(r[0]) not in forms:
                         forms.append(symbol(r[0]))
     return forms, done & set(forms)
+
+
+def _lisp_int(x):
+    """parse a Lisp integer token (decimal or #xHEX), or None"""
+    if isinstance(x, Str) or not isinstance(x, str):
+        return None
+    s = x.lower()
+    try:
+        if s.startswith('#x'):
+            return int(s[2:], 16)
+        return int(s, 10)
+    except ValueError:
+        return None
+
+
+def agx(tree, base, rule=None):
+    """Apple AGX (G13): Mesa's AGX2.xml instructions (gen/isa.lisp, DEFAGX-INSN); done when DEFAGXSEM
+    in exec.lisp names the instruction, or (for :alias t) its base instruction as AGX-ALIAS-BASE finds it"""
+    insns = []  # (name, is_alias, lengths, mask, val)
+    for path in tree.files(base, ['gen/isa.lisp']):
+        for f in sexp.walk(tree.forms(path)):
+            if f and f[0] == 'defagx-insn' and len(f) > 1:
+                name = str(f[1]).lower()
+                kv = _plist(f[2:])
+                alias = kv.get(':alias') == 't'
+                lengths = tuple(_lisp_int(x) for x in kv.get(':lengths', [])) if isinstance(kv.get(':lengths'), list) else ()
+                ex = kv.get(':exact')
+                mask = val = None
+                if isinstance(ex, list) and len(ex) == 3 and ex[1] == '.':
+                    mask, val = _lisp_int(ex[0]), _lisp_int(ex[2])
+                insns.append((name, alias, lengths, mask, val))
+    direct = set()
+    for path in tree.files(base, tree.loaded(base)):
+        for f in sexp.walk(tree.forms(path)):
+            if f and f[0] == 'defagxsem' and len(f) > 1:
+                direct.add(str(f[1]).lower())
+    non_aliases = [e for e in insns if not e[1] and e[3] is not None and e[4] is not None]
+    done = set()
+    forms = []
+    for name, alias, lengths, amask, aval in insns:
+        if name not in forms:
+            forms.append(name)
+        if name in direct:
+            done.add(name)
+        elif alias and amask is not None and aval is not None:
+            best = None
+            best_bits = -1
+            for bname, _, blengths, m, v in non_aliases:
+                if bname != name and blengths == lengths and (amask & m) == m and (aval & m) == v:
+                    bits = m.bit_count()
+                    if bits > best_bits:
+                        best, best_bits = bname, bits
+            if best in direct:
+                done.add(name)
+    return forms, done & set(forms)
+
+
+def _r700_case_ints(form, var):
+    """integer keys handled by (case VAR ...) inside FORM, ignoring default/t arms"""
+    out = set()
+    for f in sexp.walk([form]):
+        if f and f[0] == 'case' and len(f) > 2 and f[1] == var:
+            for clause in f[2:]:
+                if not isinstance(clause, list) or not clause:
+                    continue
+                key = clause[0]
+                if key in ('t', 'otherwise'):
+                    continue
+                keys = key if isinstance(key, list) else [key]
+                for k in keys:
+                    n = _lisp_int(k)
+                    if n is not None:
+                        out.add(n)
+    return out
+
+
+def _r700_cond_expr_ints(expr, var):
+    """integer values of VAR matched by a COND test expression (= var N), (or ...), (and (>= var lo) (<= var hi))"""
+    if not isinstance(expr, list) or not expr:
+        return set()
+    head = expr[0]
+    if head == '=' and len(expr) == 3:
+        if expr[1] == var and _lisp_int(expr[2]) is not None:
+            return {_lisp_int(expr[2])}
+        if expr[2] == var and _lisp_int(expr[1]) is not None:
+            return {_lisp_int(expr[1])}
+    elif head == 'or':
+        out = set()
+        for sub in expr[1:]:
+            out |= _r700_cond_expr_ints(sub, var)
+        return out
+    elif head == 'and' and len(expr) == 3:
+        lo = hi = None
+        for sub in expr[1:]:
+            if isinstance(sub, list) and len(sub) == 3 and sub[1] == var:
+                v = _lisp_int(sub[2])
+                if v is not None:
+                    if sub[0] == '>=':
+                        lo = v
+                    elif sub[0] == '<=':
+                        hi = v
+        if lo is not None and hi is not None:
+            return set(range(lo, hi + 1))
+    return set()
+
+
+def _r700_cond_ints(form, var):
+    """integer values of VAR handled by (cond ...) clauses inside FORM (excluding refusal arms)"""
+    out = set()
+    for f in sexp.walk([form]):
+        if f and f[0] == 'cond' and len(f) > 1:
+            for clause in f[1:]:
+                if not isinstance(clause, list) or len(clause) < 2:
+                    continue
+                if clause[0] in ('t', 'otherwise'):
+                    continue
+                if any(isinstance(b, list) and b and b[0] == 'r700-refuse' for b in clause[1:]):
+                    continue
+                out |= _r700_cond_expr_ints(clause[0], var)
+    return out
+
+
+def r700(tree, base, rule=None):
+    """AMD R700: the guide's opcodes (gen/enc.lisp, DEFR7ENUM of cf_inst, alu_inst, vtx_inst, tex_inst,
+    mem_op); done when handled by the executor's dispatch in alu.lisp, cf.lisp and fetch.lisp (or DEFR700SEM)"""
+    want_fields = {'cf_inst', 'alu_inst', 'vtx_inst', 'tex_inst', 'mem_op'}
+    forms = []
+    by_key = {}  # (fmt, field, int_val) -> list of names
+    for path in tree.files(base, ['gen/enc.lisp']):
+        for f in sexp.walk(tree.forms(path)):
+            if f and f[0] == 'defr7enum' and len(f) >= 5:
+                fmt = symbol(f[1])
+                fld = symbol(f[2][0] if isinstance(f[2], list) and f[2] else f[2])
+                val = _lisp_int(f[3])
+                name = symbol(f[4])
+                if fld in want_fields and val is not None and name:
+                    if name not in forms:
+                        forms.append(name)
+                    by_key.setdefault((fmt, fld, val), []).append(name)
+
+    defuns = {}
+    done = set()
+    for path in tree.files(base, tree.loaded(base)):
+        for f in sexp.walk(tree.forms(path)):
+            if not f:
+                continue
+            if f[0] == 'defun' and len(f) > 2 and symbol(f[1]):
+                defuns[symbol(f[1])] = f
+            elif f[0] == 'defr700sem' and len(f) > 1 and symbol(f[1]):
+                done.add(symbol(f[1]))
+
+    def mark(fmt, fld, vals):
+        for v in vals:
+            for n in by_key.get((fmt, fld, v), ()):
+                done.add(n)
+
+    # ALU OP2 (scalar + 4-slot reductions) and OP3 in alu.lisp
+    if 'r700-eval-op2-scalar' in defuns:
+        mark('alu_word1_op2_v2', 'alu_inst', _r700_case_ints(defuns['r700-eval-op2-scalar'], 'inst'))
+    if 'r700-alu-reduction-p' in defuns:
+        mark('alu_word1_op2_v2', 'alu_inst', _r700_case_ints(defuns['r700-alu-reduction-p'], 'inst'))
+    if 'r700-eval-op3-scalar' in defuns:
+        mark('alu_word1_op3', 'alu_inst', _r700_case_ints(defuns['r700-eval-op3-scalar'], 'inst'))
+
+    # CF (kind 0 cf_word1, kind 1 cf_alu_word1, kind 2 cf_alloc_export_word1) in cf.lisp
+    if 'r700-step' in defuns:
+        for f in sexp.walk([defuns['r700-step']]):
+            if f and f[0] == 'cond' and any(isinstance(c, list) and c and c[0] == ['=', 'kind', '1'] for c in f[1:]):
+                for clause in f[1:]:
+                    if not isinstance(clause, list) or not clause:
+                        continue
+                    test = clause[0]
+                    if test == ['=', 'kind', '1']:
+                        # CF_ALU clause executes all cf_alu_word1 opcodes through r700-exec-alu-clause
+                        if any(x and x[0] == 'r700-exec-alu-clause' for x in sexp.walk(clause[1:])):
+                            for (fmt, fld, _), names in by_key.items():
+                                if fmt == 'cf_alu_word1' and fld == 'cf_inst':
+                                    done.update(names)
+                    elif test == ['=', 'kind', '2']:
+                        mark('cf_alloc_export_word1', 'cf_inst', _r700_case_ints(clause, 'cf-inst'))
+                    elif test == 't':
+                        mark('cf_word1', 'cf_inst', _r700_case_ints(clause, 'cf-inst'))
+                break
+
+    # VTX, TEX, MEM_OP in fetch.lisp
+    if 'r700-exec-vtx-clause' in defuns:
+        mark('vtx_word0', 'vtx_inst', _r700_case_ints(defuns['r700-exec-vtx-clause'], 'vinst'))
+    if 'r700-exec-tex-clause' in defuns:
+        mark('tex_word0', 'tex_inst', _r700_cond_ints(defuns['r700-exec-tex-clause'], 'tinst'))
+    if 'r700-exec-mem-op' in defuns:
+        vals = _r700_cond_ints(defuns['r700-exec-mem-op'], 'mem-op')
+        for fmt in ('mem_rd_word0', 'mem_dsw_word0', 'mem_dsr_word0'):
+            mark(fmt, 'mem_op', vals)
+
+    return forms, done & set(forms)

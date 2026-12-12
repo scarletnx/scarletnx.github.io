@@ -83,6 +83,10 @@ ISAS = {
                    forms=[{'def': 'defir3-leaf', 'files': ['gen/ir3.lisp'], 'args': {2: ['#instruction']}}],
                    sem=[{'def': 'defir3sem'}],
                    note='ALU semantics only (defir3sem): flow, texture and memory instructions are not counted as done'),
+    # Apple AGX (G13): Mesa's AGX2.xml instructions (gen/isa.lisp, DEFAGX-INSN); DEFAGXSEM in exec.lisp, and aliases whose base has one (custom agx)
+    'agx': dict(kind='gpu', custom='agx',
+                groups=[{'def': 'defagx-insn', 'files': ['gen/isa.lisp'], 'group': ':group', 'lower': True}],
+                note='shader instructions from Mesa AGX2.xml; an alias counts as done when its base instruction has a DEFAGXSEM'),
     # Apple AIR: no intrinsic table beside the semantics, so DEFAIR is both
     'air': dict(kind='api',
                 forms=[{'def': 'defair'}], all=True,
@@ -313,12 +317,10 @@ ISAS = {
                    forms=[{'def': 'defgp0', 'prefix': ['gp0:']}, {'def': 'defgp1', 'prefix': ['gp1:']}],
                    all=True,
                    note='the commands are their own table: every one defined has a body'),
-    # R700: the guide's instruction-field values (gen/enc.lisp, DEFR7ENUM of cf_inst, alu_inst, vtx_inst, tex_inst, mem_op); no semantics yet
-    'r700': dict(kind='gpu',
-                groups=[{'def': 'defr7enum', 'files': ['gen/enc.lisp'], 'arg': 4, 'group': 1}],
-                 forms=[{'def': 'defr7enum', 'files': ['gen/enc.lisp'], 'arg': 4,
-                         'args': {2: ['cf_inst', 'alu_inst', 'vtx_inst', 'tex_inst', 'mem_op']}}],
-                 sem=[]),
+    # R700: the guide's instruction-field values (gen/enc.lisp, DEFR7ENUM of cf_inst, alu_inst, vtx_inst, tex_inst, mem_op); executor dispatch in alu/cf/fetch.lisp (custom r700)
+    'r700': dict(kind='gpu', custom='r700',
+                 groups=[{'def': 'defr7enum', 'files': ['gen/enc.lisp'], 'arg': 4, 'group': 1}],
+                 note='counted from the executor dispatch in alu.lisp, cf.lisp and fetch.lisp (64-bit FP ALU and unimplemented TEX query opcodes refuse at run time and show grey)'),
     # RDNA: AMD's opcode tables of the three generations (gen/rdna1-3.lisp, add/*.lisp), the union by name; DEFRDNASEM / -HAND lane semantics by name
     'rdna': dict(kind='gpu',
                 groups=[{'def': 'defrdnaenc', 'files': ['gen/rdna1.lisp', 'gen/rdna2.lisp', 'gen/rdna3.lisp', 'add/*.lisp'], 'group': 2}],
