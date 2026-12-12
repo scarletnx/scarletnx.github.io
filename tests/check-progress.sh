@@ -26,8 +26,8 @@ git -C "$x" add . && GIT_COMMITTER_DATE=2026-01-02T10:00:00Z git -C "$x" commit 
 out="$tmp/out"
 python3 tools/gen-progress.py "$x" "$out" --history "$tmp/history.json" >"$tmp/log" 2>&1 ||
     { cat "$tmp/log"; fail "gen-progress: status $?"; }
-for f in index.html isas.html machines.html history.html about.html progress.svg detail.svg history.svg \
-         badge-isas.svg badge-machines.svg progress.json history.json; do
+for f in index.html isas.html machines.html mame.html history.html about.html progress.svg detail.svg mame.svg history.svg \
+         badge-isas.svg badge-machines.svg badge-mame.svg progress.json history.json; do
     [ -f "$out/$f" ] || fail "no $f"
 done
 if command -v rsvg-convert >/dev/null; then

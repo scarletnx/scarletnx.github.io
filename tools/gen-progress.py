@@ -27,6 +27,7 @@ sys.dont_write_bytecode = True   # no __pycache__ in tools/
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'progress'))
 
 import history   # noqa: E402
+import mame      # noqa: E402
 import pages     # noqa: E402
 import progress  # noqa: E402
 import render    # noqa: E402
@@ -75,11 +76,13 @@ def main(argv=None):
     ps = progress.panels(data)
     write(os.path.join(a.out, 'progress.svg'), render.svg(ps))
     write(os.path.join(a.out, 'detail.svg'), render.detail_svg(ps, progress.detail_panels(data)))
+    write(os.path.join(a.out, 'mame.svg'), render.svg(mame.panels(data['mame'])))
     note = ''
     try:
         have_png = png(os.path.join(a.out, 'progress.svg')) is not None
         if have_png:
             png(os.path.join(a.out, 'detail.svg'))
+            png(os.path.join(a.out, 'mame.svg'))
         else:
             note = 'no rsvg-convert where the site was made'
             print('gen-progress: no rsvg-convert, no PNG: the pages show the SVGs', file=sys.stderr)
@@ -92,10 +95,14 @@ def main(argv=None):
         d, t = data['totals'][key]
         write(os.path.join(a.out, 'badge-%s.svg' % key),
               render.badge(label, '%.1f%% (%d/%d)' % (render.pct(d, t), d, t), render.pct(d, t)))
+    md, mt = data['mame']['totals']['all']
+    write(os.path.join(a.out, 'badge-mame.svg'),
+          render.badge('MAME oracle', '%.1f%% (%d/%d)' % (render.pct(md, mt), md, mt), render.pct(md, mt)))
     comp = {c['key']: c['label'] for c in rules.COMPONENTS}
     write(os.path.join(a.out, 'index.html'), pages.index(data, stamp, have_png, note))
     write(os.path.join(a.out, 'isas.html'), pages.isas(data, stamp))
     write(os.path.join(a.out, 'machines.html'), pages.machines(data, stamp, comp))
+    write(os.path.join(a.out, 'mame.html'), pages.mame_page(data, stamp, have_png))
     write(os.path.join(a.out, 'about.html'), pages.about())
 
     status = 0

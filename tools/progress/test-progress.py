@@ -494,5 +494,31 @@ many = [dict(pts[0], date='2026-%02d-%02d' % (1 + i // 28, 1 + i % 28)) for i in
 check('history page small', len(pages.history(many, True)) < 16 * 1024, True)
 shutil.rmtree(root)
 
+import mame as mame_mod
+
+# ---- MAME oracle coverage: live src/isa, src/dev, 1-level & 2-level active src/sys (skeletons excluded)
+mroot = tree({
+    'src/isa/m6809/sem.lisp': '(x)\n',
+    'src/isa/voodoo/sem.lisp': '(x)\n',
+    'src/dev/pokey/pokey.lisp': '(x)\n',
+    'src/sys/msx1/machine.cmake': 'set(XSPE_MACHINE_CPU z80)\n',
+    'src/sys/msx1/main.lisp': '(defun boot () 0)\n',
+    'src/sys/atari/atari800/machine.cmake': 'set(XSPE_MACHINE_CPU m6502)\n',
+    'src/sys/atari/atari800/main.lisp': '(defun boot () 0)\n',
+    'src/sys/snes/machine.cmake': 'set(XSPE_MACHINE_CPU m6502)\n',  # skeleton (no .lisp)
+})
+mdata = mame_mod.measure(scan.Tree(mroot))
+check('mame cpu hit', any(x['id'] == 'm6809' and x['done'] for x in mdata['cpus']), True)
+check('mame dev hit', any(x['id'] == 'pokey' and x['done'] for x in mdata['devs']), True)
+check('mame dev voodoo isa hit', any(x['id'] == 'voodoo' and x['done'] for x in mdata['devs']), True)
+check('mame 1-level board hit', any(x['id'] == 'msx1' and x['done'] for x in mdata['boards']), True)
+check('mame 2-level board hit', any(x['id'] == 'atari800' and x['done'] for x in mdata['boards']), True)
+check('mame skeleton excluded', any(x['id'] == 'snes' and not x['done'] for x in mdata['boards']), True)
+check('mame svg renders', '<svg' in render.svg(mame_mod.panels(mdata)), True)
+mpage = pages.mame_page({'mame': mdata}, 'abc1234 2026-12-12', True)
+check('mame page small', len(mpage.encode('utf-8')) < 16 * 1024, True)
+check('mame page has m6809', '<code>m6809</code>' in mpage, True)
+shutil.rmtree(mroot)
+
 print('OK' if not bad else '%d failed' % bad)
 sys.exit(1 if bad else 0)

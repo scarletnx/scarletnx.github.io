@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import machines      # noqa: E402
+import mame          # noqa: E402
 import render        # noqa: E402
 import rules         # noqa: E402
 import scan          # noqa: E402
@@ -95,6 +96,7 @@ def measure(root):
     fd = sum(x['done'] for ts in out_f.values() for x in ts)
     ft = sum(x['total'] for ts in out_f.values() for x in ts)
     return {'isas': isas, 'machines': out_m, 'shared': shared, 'functions': out_f, 'gaps': gaps,
+            'mame': mame.measure(tree),
             'totals': {'isas': [d, t], 'components': [cd, ct], 'functions': [fd, ft],
                        'machines': [cd + fd, ct + ft]}}
 
