@@ -63,6 +63,21 @@ _I386_FAM = [{'def': ['define-lxs'], 'arg': 1}, {'def': ['define-lxs'], 'arg': 2
              {'def': ['define-sreg-stack'], 'arg': 2}, {'def': ['define-sreg-stack'], 'arg': 3},
              {'def': ['define-movs', 'define-stos', 'define-lods', 'define-cmps', 'define-cmpxchg']}]
 
+_FRV_FAM = ['deffrv', 'def-frv-alu-rr', 'def-frv-alu-cc-rr', 'def-frv-alu-ri', 'def-frv-alu-cc-ri',
+            'def-frv-calu', 'def-frv-icc-br', 'def-frv-fcc-br', 'def-frv-icc-blr', 'def-frv-fcc-blr',
+            'def-frv-icc-bclr', 'def-frv-fcc-bclr', 'def-frv-trap-rr', 'def-frv-trap-ri', 'def-frv-ck',
+            'def-frv-cr-op', 'def-frv-fp32-bin', 'def-frv-fp32-un', 'def-frv-fdual-bin', 'def-frv-fdual-un',
+            'def-frv-fp64-bin', 'def-frv-fp64-un', 'def-frv-mquad-addsub', 'def-frv-mmul', 'def-frv-mcpx',
+            'def-frv-ld-g', 'def-frv-st-g', 'def-frv-ld-f', 'def-frv-st-f', 'def-frv-ld-c', 'def-frv-st-c',
+            'def-frv-noop-mem']
+
+_TILE_FAM = ['deftilegx', 'deftilepro', 'def-gx-rr', 'def-gx-ri8', 'def-gx-rsh', 'def-gx-tblidxb',
+             'def-gx-mul32', 'def-gx-br', 'def-gx-ld', 'def-gx-st', 'def-gx-v1-bin', 'def-gx-v1-sh',
+             'def-gx-v1-dotp', 'def-gx-v2-bin', 'def-gx-v2-sh', 'def-gx-v2-sad', 'def-gx-v4-bin',
+             'def-pro-rr', 'def-pro-ri8', 'def-pro-rsh', 'def-pro-tblidxb', 'def-pro-mul16',
+             'def-pro-v1', 'def-pro-v2', 'def-pro-v1-sh', 'def-pro-v2-sh', 'def-pro-sad',
+             'def-pro-ld', 'def-pro-st', 'def-pro-br', 'def-pro-jump']
+
 ISAS = {
     # AArch32 (A32, T32, T16): sail-arm's encodings (DEFA32ENC, gen/enc.lisp, a few by hand); DEFA32/DEFT32/DEFT16, DEFVFP, the arith/logic/parallel families
     'a32': dict(kind='cpu',
@@ -101,6 +116,14 @@ ISAS = {
                        {'def': 'deffp', 'suffix': _ALPHA_Q},
                        {'def': 'defbyteops', 'lower': True, 'prefix': ['ext', 'ins', 'msk'],
                         'suffix': ['l', 'h', 'l.i', 'h.i']}]),
+    # Am29000 (Am29000, Am29050): binutils' encodings (DEFA29KENC, gen/opcodes.lisp); DEFA29K, DEF-A29K-RI / -AS (+ .I)
+    'amd29k': dict(kind='cpu',
+                   groups=[{'def': 'defa29kenc', 'group': ':in'}],
+                   forms=[{'def': 'defa29kenc'}],
+                   sem=[{'def': 'defa29k'}, {'def': ['def-a29k-ri', 'def-a29k-as'], 'suffix': ['', '.i']}]),
+    # ARC (ARC700, ARC EM, ARC HS): binutils' encodings (DEFARCENC, gen/opcodes.lisp); ARC-EMIT-BODY dispatch on :bin (custom arc)
+    'arc': dict(kind='cpu', custom='arc',
+                groups=[{'def': 'defarcenc', 'files': ['gen/opcodes.lisp'], 'group': 2}]),
     # AVM1: [SWF19]'s ActionRecord table *avm1-optab* (optab.lisp, column 1), DEFAVM1 on the same mnemonic
     'avm1': dict(kind='vm',
                  forms=[{'def': 'defparameter', 'named': '*avm1-optab*', 'arg': 2, 'col': 1, 'files': ['optab.lisp']}],
@@ -109,6 +132,23 @@ ISAS = {
     'avm2': dict(kind='vm',
                  forms=[{'def': 'defparameter', 'named': '*avm2-optab*', 'arg': 2, 'col': 1, 'files': ['optab.lisp']}],
                  sem=[{'def': ['defavm2', 'def-avm2-if2']}]),
+    # Atmel AVR: binutils' encodings (DEFAVRENC, gen/opcodes.lisp); DEFAVR on the same name
+    'avr': dict(kind='cpu',
+                groups=[{'def': 'defavrenc', 'group': ':ext'}],
+                forms=[{'def': 'defavrenc'}],
+                sem=[{'def': 'defavr'}]),
+    # Blackfin DSP: binutils' encodings (DEFBFINENC, gen/opcodes.lisp); DEFBFIN16 and DEFBFIN32 by name
+    'bfin': dict(kind='dsp',
+                 groups=[{'def': 'defbfinenc', 'group': ':width'}],
+                 forms=[{'def': 'defbfinenc'}],
+                 sem=[{'def': ['defbfin16', 'defbfin32']}]),
+    # BPF (cBPF and eBPF): gen/opcodes.lisp's DEFBPF rows verified against flow/alu/memory dispatch (custom bpf)
+    'bpf': dict(kind='vm', custom='bpf'),
+    # TI TMS320C6x DSP: binutils' encodings (DEFC6XENC, gen/opcodes.lisp); DEFC6X on the same name
+    'c6x': dict(kind='dsp',
+                groups=[{'def': 'defc6xenc', 'group': ':fu'}],
+                forms=[{'def': 'defc6xenc'}],
+                sem=[{'def': 'defc6x'}]),
     # the C bitcode: xspe's own ISA, its definitions are its specification (DEFCBC, DEFCBCW per width 8-64, DEFCBCF 32/64, DEFCBCAMO)
     'cbc': dict(kind='vm', all=True,
                 forms=[{'def': 'defcbc'},
@@ -132,19 +172,39 @@ ISAS = {
     'cdc16': dict(kind='cpu',
                   forms=[{'def': 'c16ops', 'arg': 3, 'rest': True, 'col': 0, 'files': ['ops.lisp']}],
                   sem=[{'mention': True, 'files': _C16_SEM, 'skip': ['defmacro', 'defun']}]),
-    # CDC 1604 (48-bit): the codes of ops.lisp (C48OPS rows), DEFC48 on the same name
+    # CDC 1604/3600 (48-bit) and CDC 3300 (24-bit): the codes of ops.lisp (C48OPS rows), DEFC48 and DEFC48-24 on the same name
     'cdc48': dict(kind='cpu',
                   forms=[{'def': 'c48ops', 'arg': 2, 'rest': True, 'col': 0, 'files': ['ops.lisp']}],
-                  sem=[{'def': 'defc48'}]),
+                  sem=[{'def': ['defc48', 'defc48-24']}]),
     # CDC 6600 / Cyber 170 CP (60-bit): the codes of ops.lisp (C60OPS rows), DEFC60 and DEFINCR's eight forms per prefix
     'cdc60': dict(kind='cpu',
                   forms=[{'def': 'c60ops', 'arg': 2, 'rest': True, 'col': 0, 'files': ['ops.lisp']}],
                   sem=[{'def': 'defc60'},
                        {'def': 'defincr', 'suffix': ['-ak', '-bk', '-xk', '-xb', '-ab', '-amb', '-bb', '-bmb']}]),
+    # Axis ETRAX CRIS: binutils' encodings (DEFCRISENC, gen/opcodes.lisp); DEFCRIS on the same name
+    'cris': dict(kind='cpu',
+                 groups=[{'def': 'defcrisenc', 'group': ':ext'}],
+                 forms=[{'def': 'defcrisenc'}],
+                 sem=[{'def': 'defcris'}]),
+    # C-SKY (V1, V2): binutils' encodings (DEFCSKYENC, gen/opcodes.lisp); DEFCSKY on the same name
+    'csky': dict(kind='cpu',
+                 groups=[{'def': 'defcskyenc', 'group': ':in'}],
+                 forms=[{'def': 'defcskyenc'}],
+                 sem=[{'def': 'defcsky'}]),
     # CUDA PTX: no table beside the semantics (grammar.lisp registers each instruction DEFCUDA defines), so DEFCUDA is both
     'cuda': dict(kind='api',
                  forms=[{'def': 'defcuda'}], all=True,
                  note='no independent PTX table in the repo: the forms are the DEFCUDA definitions, all green'),
+    # CDC Cyber 180 (Virtual State): 16-bit and 32-bit instructions in ops.lisp (DEFC180-16, DEFC180-32)
+    'cy180': dict(kind='cpu', all=True,
+                  forms=[{'def': ['defc180-16', 'defc180-32'], 'files': ['ops.lisp']}],
+                  note='no outside table: the definitions in ops.lisp are the table'),
+    # CDC Cyber 200/205: scalar (DEFC200-RR/RI in ops.lisp) and vector (DEFC200-VEC in vec.lisp) instructions
+    'cy200': dict(kind='cpu', all=True,
+                  forms=[{'def': ['defc200-rr', 'defc200-ri', 'defc200-vec']}],
+                  note='no outside table: the definitions in ops.lisp and vec.lisp are the table'),
+    # Dalvik DEX: gen/opcodes.lisp's DEFDEX rows verified against flow/object/number dispatch (custom dex)
+    'dex': dict(kind='vm', custom='dex'),
     # Direct3D 12: the IDL methods (gen/cmds.lisp DX12-COMMAND interface + method, from DirectX-Headers), DEFDX12 on (interface method)
     'dx12': dict(kind='api',
                 groups=[{'def': 'dx12-command', 'files': ['gen/cmds.lisp'], 'arg': [1, 2], 'group': 1}],
@@ -167,6 +227,18 @@ ISAS = {
                  note='the table is the opcodes gen/ops.lisp copies from DxilConstants.h and LLVM 3.7, not every '
                       'dx.op; the float binops (fadd ...) share the integer codes; resource, sampling and system-value '
                       'ops are lowered outside DEFDXIL and show grey'),
+    # Adapteva Epiphany: CGEN encodings (DEFEPENC, gen/opcodes.lisp); DEFEP lists and conditional branches/moves in flow.lisp
+    'epiphany': dict(kind='cpu',
+                     groups=[{'def': 'defepenc', 'group': ':len'}],
+                     forms=[{'def': 'defepenc'}],
+                     sem=[{'def': 'defep'}, {'mention': True, 'files': ['flow.lisp'], 'skip': ['defepenc']}]),
+    # Zilog eZ80: five generated opcode tables (DEFEZ80OP/CB/ED/DD/FD) matched against DEFEZ80SEM (custom ez80)
+    'ez80': dict(kind='cpu', custom='ez80'),
+    # Fujitsu FR-V: binutils' encodings (DEFFRVENC, gen/opcodes.lisp); DEFFRV and its family macros by name
+    'frv': dict(kind='cpu',
+                groups=[{'def': 'deffrvenc', 'group': ':ext'}],
+                forms=[{'def': 'deffrvenc'}],
+                sem=[{'def': _FRV_FAM}]),
     # Game Boy SM83: the generated opcode tables (gen/opcodes.lisp, DEFGBSM83OP and the CB page DEFGBSM83CB, by code);
     # DEFINE-GBSM83-OPCODES gives every row its semantics from its mnemonic and refuses to build otherwise
     'gbsm83': dict(kind='cpu', all=True,
@@ -196,11 +268,21 @@ ISAS = {
                 forms=[{'def': 'defgxm'}],
                 all=True,
                 note='the commands are their own table; the Vita panel counts the rest of sceGxm by NID'),
+    # Hitachi/Renesas H8/300, H8S, H8SX: binutils' encodings (DEFH8ENC, gen/opcodes.lisp); DEFH8, bitop/bcc/mova families
+    'h8300': dict(kind='cpu',
+                  groups=[{'def': 'defh8enc', 'group': ':in'}],
+                  forms=[{'def': 'defh8enc'}],
+                  sem=[{'def': ['defh8', 'def-h8-mova-short', 'def-h8-mova-reg']},
+                       {'def': ['def-h8-bitop-rw', 'def-h8-bitop-r'], 'suffix': ['.i3.rd8', '.i3.ind', '.i3.a8']},
+                       {'def': ['def-h8-bitop-rw-reg', 'def-h8-bitop-r-reg'], 'suffix': ['.rs8.rd8', '.rs8.ind', '.rs8.a8']},
+                       {'def': 'def-h8-bcc', 'suffix': ['.r8', '.r16']}]),
     # Hexagon: QEMU's instructions (DEFHEXINSN, gen/insns.lisp, gen/hvx.lisp) carry their semantics; done unless the refusal goldens name it
     'hexagon': dict(kind='dsp', custom='hexagon',
                 groups=[{'def': 'defhexinsn', 'group': ':class'}],
                     note='the semantics are QEMU\'s, in the table itself; the refused ones are read from the goldens '
                          'tests/golden/hexagon_refusals_v*.out (v68, v73, v79): a form refused only in another model shows green'),
+    # HP PA-RISC: QEMU's insns.decode encodings (DEFHPPAENC, gen/opcodes.lisp); DEFHPPA and FP macros by :op (custom hppa)
+    'hppa': dict(kind='cpu', custom='hppa'),
     # IA-32: the SDM's 32-bit rows, DEFX86 forms (gen/, sysforms, x86's *X87-FORMS*) and the rows *X86-UNREAD* lists; a form without (:unread)/(:absent) executes
     'i386': dict(kind='cpu', custom='i386',
                  note='the forms a model lacks are made :absent at expansion (not seen): every row counts for the i686 '
@@ -228,6 +310,23 @@ ISAS = {
                      {'def': ['defaload', 'defastore', 'definvoke', 'defreturn']}],
                 note='a wide form is done when its mnemonic has a DEFJVM ((:wide) or (name :wide) not told apart); '
                      '(defjvm (iinc :wide) ...) also counts the plain form'),
+    # LatticeMico32: binutils' encodings (DEFLM32ENC, gen/opcodes.lisp); DEFLM32 on the same name
+    'lm32': dict(kind='cpu',
+                 groups=[{'def': 'deflm32enc', 'group': ':ext'}],
+                 forms=[{'def': 'deflm32enc'}],
+                 sem=[{'def': 'deflm32'}]),
+    # LoongArch (LA32, LA64): binutils' encodings (DEFLAENC, gen/opcodes.lisp); DEFLA and FP/atomic/bound macros by name
+    'loongarch': dict(kind='cpu',
+                      groups=[{'def': 'deflaenc', 'group': ':feat'}],
+                      forms=[{'def': 'deflaenc'}],
+                      sem=[{'def': ['defla', 'define-la-fp-bin', 'define-la-fma', 'define-la-minmax',
+                                    'define-la-minmaxa', 'define-la-fcmp', 'define-la-ftint', 'define-la-bound-ld',
+                                    'define-la-bound-st', 'define-la-amcas', 'define-la-amo']}]),
+    # Mitsubishi/Renesas M32R: binutils' encodings (DEFM32RENC, gen/opcodes.lisp); DEFM32R on the same name
+    'm32r': dict(kind='cpu',
+                 groups=[{'def': 'defm32renc', 'group': ':ext'}],
+                 forms=[{'def': 'defm32renc'}],
+                 sem=[{'def': 'defm32r'}]),
     # 6502 family: DEFOP's (mode opcode) rows, keyed by opcode; no model leaves an opcode undefined (exec.lisp)
     'm6502': dict(kind='cpu', all=True,
                   forms=[{'def': 'defop', 'arg': 4, 'col': 1, 'sub': ['^#x', '$']}],
@@ -249,6 +348,11 @@ ISAS = {
                         {'def': 'defbi-ins', 'files': ['gen/bifrost.lisp']}],
                  sem=[{'def': 'defmalisem', 'prefix': ['', '*', '+']}],
                  note='ALU semantics only (defmalisem); a Bifrost form counts when its name is the semantics with a unit prefix (* or +)'),
+    # Xilinx MicroBlaze: binutils' encodings (DEFMBENC, gen/opcodes.lisp); DEFMB on the same name
+    'microblaze': dict(kind='cpu',
+                       groups=[{'def': 'defmbenc', 'group': ':ext'}],
+                       forms=[{'def': 'defmbenc'}],
+                       sem=[{'def': 'defmb'}]),
     # MIPS (R3000A, VR4300, R5900, Allegrex, RSP): binutils' and the hand tables (DEFMIPSENC, DEFRSPENC-TABLE); DEFMIPS and the families (custom mips)
     'mips': dict(kind='cpu', custom='mips',
                 groups=[{'def': 'defmipsenc', 'group': ':in'}],
@@ -272,6 +376,14 @@ ISAS = {
                  forms=[{'def': 'defmme2enum', 'files': ['gen/enc.lisp'], 'args': {1: ['alu-op']}, 'arg': 2, 'rest': True, 'first': True}],
                  sem=[{'mention': True, 'files': ['insn.lisp'], 'skip': ['defmme2enum']}],
                  note="the bundle's ALU operations only (its one encoding is a single form); an operation counts when insn.lisp names it"),
+    # Matsushita MN10300 / AM33: binutils' encodings (DEFMNENC, gen/opcodes.lisp); DEFMN-FAMILY and branch/parallel macros by :op (custom mn10300)
+    'mn10300': dict(kind='cpu', custom='mn10300',
+                    groups=[{'def': 'defmnenc', 'group': ':mach'}]),
+    # TI MSP430 / MSP430X: binutils' encodings (DEFMSP430ENC, gen/opcodes.lisp); DEFMSP430 and DEFMSP430-JMP by name
+    'msp430': dict(kind='cpu',
+                   groups=[{'def': 'defmsp430enc', 'group': ':ext'}],
+                   forms=[{'def': 'defmsp430enc'}],
+                   sem=[{'def': ['defmsp430', 'defmsp430-jmp']}]),
     # Metal: the framework headers' methods (gen/cmds.lisp MTL-COMMAND protocol + selector), DEFMTL on (protocol selector)
     'mtl': dict(kind='api',
                 groups=[{'def': 'mtl-command', 'files': ['gen/cmds.lisp'], 'arg': [1, 2], 'group': 1}],
@@ -280,11 +392,26 @@ ISAS = {
     # DS 2D engines: hardware I/O registers read via REG16/REG32 and dispatched by E2D-IO-WRITE/READ (custom nds2d)
     'nds2d': dict(kind='gpu', custom='nds2d',
                   note='register-driven 2D engines (no command stream): counted from hardware I/O register offsets accessed across state.lisp, line.lisp, obj.lisp and cap.lisp'),
+    # Andes NDS32: binutils' encodings (DEFNDSENC, gen/opcodes.lisp); DEFNDS and DEFINE-NDS-KDM by name
+    'nds32': dict(kind='cpu',
+                  groups=[{'def': 'defndsenc', 'group': ':ext'}],
+                  forms=[{'def': 'defndsenc'}],
+                  sem=[{'def': ['defnds', 'define-nds-kdm']}]),
     # DS geometry engine: its commands (DEFGX, GBATEK's set), each with its body
     'ndsgx': dict(kind='gpu',
                   forms=[{'def': 'defgx'}],
                   sem=[{'def': 'defgx', 'unless_doc': REFUSED}],
                   note='the commands are their own table'),
+    # Altera/Intel Nios II (R1, R2): binutils' encodings (DEFNIOS2ENC, gen/opcodes.lisp); DEFNIOS2 on the same name
+    'nios2': dict(kind='cpu',
+                  groups=[{'def': 'defnios2enc', 'arg': 2, 'group': 1}],
+                  forms=[{'def': 'defnios2enc', 'arg': 2}],
+                  sem=[{'def': 'defnios2'}]),
+    # National Semiconductor NS32000: binutils' encodings (DEFNS32KENC, gen/opcodes.lisp); DEFNS32K, B/W/D and cc/FP families (custom ns32k)
+    'ns32k': dict(kind='cpu', custom='ns32k',
+                  groups=[{'def': 'defns32kenc', 'group': ':in'}],
+                  forms=[{'def': 'defns32kenc'}],
+                  sem=[{'def': 'defns32k'}, {'def': 'def-ns32k-bwd', 'suffix': ['b', 'w', 'd']}]),
     # NV2A Kelvin: the methods (handlers, store-only registers, DEFINE-KEL-UNRUN), done when a handler or a read names them; vp: the vertex program opcodes (DEFNVP)
     'nv2a': dict(kind='gpu',
                  forms=_KEL_METHODS + [{'def': 'defnvp', 'arg': 2, 'prefix': ['vp:']}],
@@ -292,6 +419,11 @@ ISAS = {
                       {'def': 'defnvp', 'arg': 2, 'prefix': ['vp:'], 'unless_doc': REFUSED}],
                  note='a store-only register counts as done when a body or a derive reads it; the unrun list '
                       'is grey'),
+    # OpenRISC 1000: binutils' encodings (DEFOR1KENC, gen/opcodes.lisp); DEFOR1K on the same name
+    'or1k': dict(kind='cpu',
+                 groups=[{'def': 'defor1kenc', 'group': ':ext'}],
+                 forms=[{'def': 'defor1kenc'}],
+                 sem=[{'def': 'defor1k'}]),
     # PDP-11: binutils' opcodes (DEFPDP11ENC, gen/opcodes.lisp); DEFPDP11, DEFPDP11*, DEFUNARY, DEFBRANCH, DEFCCOP(S) by name
     'pdp11': dict(kind='cpu',
                   forms=[{'def': 'defpdp11enc'}],
@@ -348,6 +480,23 @@ ISAS = {
                 groups=[{'def': 'defrvenc', 'files': ['gen/opcodes.lisp'], 'group': ':ext'}],
                  forms=[{'def': 'defrvenc', 'files': ['gen/opcodes.lisp']}],
                  sem=[{'def': 'defrv'}]),
+    # Renesas RX: QEMU's insns.decode encodings (DEFRXENC, gen/opcodes.lisp); DEFRX and DEFRX-FBIN by :op (custom rx)
+    'rx': dict(kind='cpu', custom='rx'),
+    # IBM System/360, 370, ESA/390, z/Architecture: binutils' encodings (DEFS390ENC, gen/opcodes.lisp); DEFS390 by name
+    's390': dict(kind='cpu',
+                 groups=[{'def': 'defs390enc', 'group': ':cpu'}],
+                 forms=[{'def': 'defs390enc'}],
+                 sem=[{'def': 'defs390'}]),
+    # Sunplus S+core (S+core3, S+core7): binutils' encodings (DEFSCOREENC, gen/opcodes.lisp); DEFSCORE and branch/cop macros
+    'score': dict(kind='cpu',
+                  groups=[{'def': 'defscoreenc', 'group': ':feat'}],
+                  forms=[{'def': 'defscoreenc'}],
+                  sem=[{'def': ['defscore', 'def-score-mv', 'def-score-br16', 'def-score-brr16', 'def-score-test16',
+                                'def-s3-br16', 'def-score-br', 'def-score-brr', 'def-score-test', 'def-score-trap']},
+                       {'def': 'def-score-cop-mv', 'arg': 1}, {'def': 'def-score-cop-mv', 'arg': 2},
+                       {'def': 'def-score-cop-mv', 'arg': 3}, {'def': 'def-score-cop-mv', 'arg': 4},
+                       {'def': 'def-score-cop-mv', 'arg': 5},
+                       {'def': 'def-score-cop-mem', 'arg': 1}, {'def': 'def-score-cop-mem', 'arg': 2}]),
     # SuperH: binutils' encodings (DEFSHENC, gen/opcodes.lisp); DEFSH, DEFINE-FBINOP, DEFINE-MOVES' MOV.<s>.* and DEFINE-CRMOVES' named moves
     'sh': dict(kind='cpu',
                 groups=[{'def': 'defshenc', 'group': ':in'}],
@@ -373,6 +522,12 @@ ISAS = {
                  sem=[{'def': 'defsm89', 'refused': [['raise', ':not-described']]},
                       {'def': 'defsm89-alu', 'prefix': ['', 'u'], 'suffix': ['-rr', '-ri', '-rc', '-ir', '-cr', '-ur', '-ru']}],
                  note="as sm86: DEFSM89-ALU's refused forms still count as done; a form refused only in some cases counts as done"),
+    # SPARC (V8, V9): binutils' encodings (DEFSPARCENC, gen/opcodes.lisp); DEFSPARC and DEFSPARC-ALU2/MEM2/ASIA2 (-r/-i)
+    'sparc': dict(kind='cpu',
+                  groups=[{'def': 'defsparcenc', 'group': ':ext'}],
+                  forms=[{'def': 'defsparcenc'}],
+                  sem=[{'def': 'defsparc'},
+                       {'def': ['defsparc-alu2', 'defsparc-mem2', 'defsparc-asia2'], 'suffix': ['-r', '-i']}]),
     # SPIR-V: the grammar's instructions (gen/insts.lisp SPV-INST) and GLSL.std.450's (gen/glsl450.lisp SPV-EXT-INST), DEFSPV and DEF-SPV-ATOMIC on the name
     'spirv': dict(kind='api',
                 groups=[{'def': 'spv-inst', 'files': ['gen/insts.lisp'], 'group': 3}, {'def': 'spv-ext-inst', 'files': ['gen/glsl450.lisp'], 'arg': 2, 'group': 1}],
@@ -390,12 +545,27 @@ ISAS = {
     'subleq': dict(kind='vm', all=True,
                    forms=[{'def': 'defsubleq', 'arg': 0, 'sub': ['^defsubleq$', 'subleq']}],
                    note='one instruction'),
+    # Tilera TILE-Gx and TILEPro: binutils' encodings (DEFTILEENC, gen/tilegx.lisp, gen/tilepro.lisp); DEFTILEGX/PRO and families
+    'tile': dict(kind='cpu',
+                 groups=[{'def': 'deftileenc', 'group': ':arch'}],
+                 forms=[{'def': 'deftileenc'}],
+                 sem=[{'def': _TILE_FAM}]),
+    # Infineon TriCore (TC1.3-1.6.2): binutils' encodings (DEFTRICOREENC, gen/opcodes.lisp); DEFTRICORE on the same name
+    'tricore': dict(kind='cpu',
+                    groups=[{'def': 'deftricoreenc', 'group': ':bits'}],
+                    forms=[{'def': 'deftricoreenc'}],
+                    sem=[{'def': 'deftricore'}]),
     # SGX543 USSE: DEFUSSE per encoding, DEFNMAD (V32NMAD-/V16NMAD- pairs), DEFVCOMP, DEFVBW; a doc "refused" (i8mad2) has none
     'usse': dict(kind='gpu',
                  forms=[{'def': 'defusse'}, {'def': 'defnmad', 'prefix': ['v32nmad-', 'v16nmad-']},
                         {'def': ['defvcomp', 'defvbw']}],
                  sem=[{'def': 'defusse', 'unless_doc': REFUSED},
                       {'def': 'defnmad', 'prefix': ['v32nmad-', 'v16nmad-']}, {'def': ['defvcomp', 'defvbw']}]),
+    # NEC V810 (Virtual Boy): binutils' encodings (DEFV810ENC, gen/opcodes.lisp); DEFV810 and DEFV810-BCOND by name
+    'v810': dict(kind='cpu',
+                 groups=[{'def': 'defv810enc', 'group': ':ext'}],
+                 forms=[{'def': 'defv810enc'}],
+                 sem=[{'def': ['defv810', 'defv810-bcond']}]),
     # VAX: binutils' opcodes (DEFVAXENC, gen/opcodes.lisp); DEFVAX and its family macros by name, the ~A format families (custom vax)
     'vax': dict(kind='cpu', custom='vax',
                 note='the format-string families (DEF-INT-FAMILY, DEF-FLOAT-FAMILY, DEF-FLOAT-OP) are expanded by the custom measure',
@@ -418,6 +588,8 @@ ISAS = {
                sem=[{'def': 'defupper', 'prefix': ['upper:'], 'unless_doc': REFUSED},
                     {'def': 'deflower', 'prefix': ['lower:'], 'unless_doc': REFUSED}],
                note='the definitions are their own table'),
+    # WebAssembly: gen/opcodes.lisp's DEFWASM rows verified against flow/number/memory/object/simd dispatch (custom wasm)
+    'wasm': dict(kind='vm', custom='wasm'),
     # x86-64: the SDM's forms (DEFX86, generated and by hand) and the rows gen/unread.lisp's *X86-UNREAD* lists; a form with (:unread ...) or (:absent ...), or an unread row, has none (custom x86)
     'x86': dict(kind='cpu', custom='x86',
                 forms=[{'def': 'defx86'}],

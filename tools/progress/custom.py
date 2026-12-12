@@ -1164,3 +1164,393 @@ def nds2d(tree, base, rule=None):
     forms = ['reg-%02x' % off for off in sorted(all_regs)]
     done = {'reg-%02x' % off for off in consumed}
     return forms, done & set(forms)
+
+
+def _case_keywords(fn, var=None):
+    """keyword keys handled by (case VAR ...) / (ecase VAR ...) inside FN (ignoring default/t arms)"""
+    if not fn:
+        return set()
+    out = set()
+    for f in sexp.walk(_defun_body(fn)):
+        if f and isinstance(f[0], str) and f[0] in ('case', 'ecase') and len(f) > 2:
+            if var is not None and f[1] != var:
+                continue
+            for clause in f[2:]:
+                if not isinstance(clause, list) or not clause:
+                    continue
+                key = clause[0]
+                if key in ('t', 'otherwise'):
+                    continue
+                if _has_call(clause[1:], {'error'}):
+                    continue
+                keys = key if isinstance(key, list) else [key]
+                for k in keys:
+                    s = symbol(k)
+                    if s and s.startswith(':'):
+                        out.add(s)
+    return out
+
+
+def _by_op(tree, base, enc_def, sem_specs, extra_ops=None, op_pred=None):
+    """encodings (ENC_DEF name ... :op :OP) matched against semantic definitions keyed by OP"""
+    import scan
+    forms, by_name = [], {}
+    for path in tree.files(base, tree.loaded(base)):
+        for f in sexp.walk(tree.forms(path)):
+            if f and f[0] == enc_def and len(f) > 1 and symbol(f[1]):
+                nm = symbol(f[1])
+                if nm not in by_name:
+                    forms.append(nm)
+                kv = _plist(f[2:])
+                op = symbol(kv.get(':op'))
+                by_name[nm] = op.lstrip(':') if op else ''
+    ops = set(extra_ops or ())
+    for spec in sem_specs:
+        ops |= set(scan.pick(tree, base, spec))
+    done = {nm for nm in forms if by_name[nm] in ops or (op_pred and op_pred(by_name[nm]))}
+    return forms, done
+
+
+def arc(tree, base, rule=None):
+    """ARC: binutils' encodings (DEFARCENC, gen/opcodes.lisp) with :bin mnemonic, matched against
+    handled (string= bin ...) and (member bin '(...)) clauses in ARC-EMIT-BODY (defarc.lisp)"""
+    forms, bins = [], {}
+    for path in tree.files(base, ['gen/opcodes.lisp']):
+        for f in sexp.walk(tree.forms(path)):
+            if f and f[0] == 'defarcenc' and len(f) > 2 and symbol(f[1]):
+                nm = symbol(f[1])
+                if nm not in bins:
+                    forms.append(nm)
+                kv = _plist(f[3:])
+                b = kv.get(':bin')
+                bins[nm] = str(b).lower() if isinstance(b, Str) else (symbol(b) or '')
+    handled = set()
+    fn = _defuns(tree, base).get('arc-emit-body')
+    if fn:
+        for f in sexp.walk(_defun_body(fn)):
+            if f and f[0] == 'cond':
+                for clause in f[1:]:
+                    if not isinstance(clause, list) or len(clause) < 2 or _has_call(clause[1:], {'error'}):
+                        continue
+                    test = clause[0]
+                    if not isinstance(test, list) or len(test) < 3 or test[1] != 'bin':
+                        continue
+                    if test[0] == 'string=' and isinstance(test[2], Str):
+                        handled.add(str(test[2]).lower())
+                    elif test[0] == 'member':
+                        lst = test[2]
+                        if isinstance(lst, list) and lst[:1] == ['quote'] and len(lst) == 2:
+                            lst = lst[1]
+                        if isinstance(lst, list):
+                            for item in lst:
+                                if isinstance(item, Str):
+                                    handled.add(str(item).lower())
+    return forms, {nm for nm in forms if bins[nm] in handled}
+
+
+def bpf(tree, base, rule=None):
+    """BPF (cBPF and eBPF): gen/opcodes.lisp's DEFBPF rows verified against the class/op dispatch in
+    flow.lisp, alu.lisp and memory.lisp"""
+    import scan
+    defuns = _defuns(tree, base)
+    math_ops = _case_keywords(defuns.get('bpf-math'), 'op')
+    test_ops = _case_keywords(defuns.get('bpf-test'), 'op')
+    cbpf_cls = _case_keywords(defuns.get('cbpf-effect'), 'class')
+    cbpf_misc = _case_keywords(defuns.get('cbpf-effect'), 'op')
+    ebpf_cls = _case_keywords(defuns.get('ebpf-effect'), 'class')
+    ebpf_jmp = _case_keywords(defuns.get('ebpf-jump'), 'op')
+    ebpf_ato = _case_keywords(defuns.get('ebpf-atomic'), 'mode')
+    widths = _case_keywords(defuns.get('bpf-width'), 'kind')
+    forms, done, groups = [], set(), {}
+    for path in tree.files(base, ['gen/opcodes.lisp']):
+        for f in sexp.walk(tree.forms(path)):
+            if not (f and f[0] == 'defbpf' and len(f) >= 5 and isinstance(f[3], list)):
+                continue
+            isa, nm = symbol(f[1]), symbol(f[2])
+            if not (isa and nm):
+                continue
+            key = [symbol(x) for x in f[3]]
+            full = isa + ':' + nm
+            if full not in groups:
+                forms.append(full)
+                groups[full] = isa
+            cls = key[0] if key else None
+            op = key[1] if len(key) > 1 else None
+            mode = key[2] if len(key) > 2 else None
+            sub = key[3] if len(key) > 3 else None
+            ok = False
+            if isa == 'cbpf' and cls in cbpf_cls:
+                if cls == ':alu':
+                    ok = op in math_ops
+                elif cls == ':jmp':
+                    ok = op == ':ja' or op in test_ops
+                elif cls == ':misc':
+                    ok = op in cbpf_misc
+                elif cls == ':ret':
+                    ok = op in (':a', ':k')
+                elif cls in (':st', ':stx'):
+                    ok = 'cbpf-memory' in defuns
+                elif cls in (':ld', ':ldx'):
+                    ok = 'cbpf-memory' in defuns and (op in widths or op in (':imm', ':mem', ':msh'))
+            elif isa == 'ebpf' and cls in ebpf_cls:
+                if cls in (':alu', ':alu64'):
+                    ok = op == ':end' or op in math_ops
+                elif cls in (':jmp', ':jmp32'):
+                    ok = op in ebpf_jmp or op in test_ops
+                elif cls in (':ldx', ':st', ':stx'):
+                    ok = op in widths and (mode != ':atomic' or sub in ebpf_ato)
+                elif cls == ':ld':
+                    ok = mode == ':imm' or (op in widths and mode in (':abs', ':ind'))
+            if ok:
+                done.add(full)
+    scan._LAST_GROUPS['bpf'] = groups
+    return forms, done & set(forms)
+
+
+def dex(tree, base, rule=None):
+    """Dalvik DEX: gen/opcodes.lisp's DEFDEX rows verified against the opcode dispatch in flow.lisp,
+    object.lisp and number.lisp"""
+    import scan
+    defuns = _defuns(tree, base)
+    body_ops = _case_keywords(defuns.get('dex-body'), 'op')
+    ref_ops = _case_keywords(defuns.get('dex-reference'), 'op')
+    flt_ops = _case_keywords(defuns.get('dex-float'), 'op')
+    int_ops = _case_keywords(defuns.get('dex-integer'), 'op')
+    if_ops = _case_keywords(defuns.get('dex-if'), 'kind')
+    conv_dst = _case_keywords(defuns.get('dex-conversion'), 'dst') | {':float', ':double'}
+    forms, done, groups = [], set(), {}
+    for path in tree.files(base, ['gen/opcodes.lisp']):
+        for f in sexp.walk(tree.forms(path)):
+            if not (f and f[0] == 'defdex' and len(f) >= 6 and isinstance(f[5], list)):
+                continue
+            nm = str(f[1]).lower() if isinstance(f[1], Str) else symbol(f[1])
+            key = [symbol(x) for x in f[5]]
+            if not (nm and key):
+                continue
+            op = key[0]
+            ty = key[1] if len(key) > 1 else None
+            dst = key[2] if len(key) > 2 else None
+            if nm not in groups:
+                forms.append(nm)
+                if op in (':nop', ':goto', ':if', ':packed', ':sparse', ':return', ':throw'):
+                    groups[nm] = 'control'
+                elif op in (':move', ':const'):
+                    groups[nm] = 'move/const'
+                elif op in (':aget', ':aput', ':array', ':fill'):
+                    groups[nm] = 'array'
+                elif op in (':invoke', ':filled'):
+                    groups[nm] = 'invoke'
+                elif op in ref_ops:
+                    groups[nm] = 'object/field'
+                else:
+                    groups[nm] = 'numeric'
+            ok = False
+            if op in body_ops:
+                if op == ':if':
+                    ok = ty in if_ops
+                elif op in ref_ops:
+                    ok = True
+                else:
+                    ok = True
+            elif 'dex-number' in defuns:
+                if ty == ':to':
+                    ok = dst in conv_dst
+                elif ty in (':float', ':double'):
+                    ok = op in flt_ops
+                else:
+                    ok = op in int_ops
+            if ok:
+                done.add(nm)
+    scan._LAST_GROUPS['dex'] = groups
+    return forms, done & set(forms)
+
+
+def ez80(tree, base, rule=None):
+    """Zilog eZ80: gen/opcodes.lisp's five opcode pages (DEFEZ80OP/CB/ED/DD/FD) matched by mnemonic
+    against DEFEZ80SEM in sem.lisp"""
+    import scan
+    pages = {'defez80op': 'op', 'defez80cb': 'cb', 'defez80ed': 'ed', 'defez80dd': 'dd', 'defez80fd': 'fd'}
+    sems = set(scan.pick(tree, base, {'def': 'defez80sem'}))
+    forms, done, groups = [], set(), {}
+    for path in tree.files(base, ['gen/opcodes.lisp']):
+        for f in sexp.walk(tree.forms(path)):
+            if not (f and isinstance(f[0], str) and f[0] in pages and len(f) >= 3):
+                continue
+            pfx = pages[f[0]]
+            code = symbol(f[1])
+            mnem = symbol(f[2])
+            if not (code and mnem):
+                continue
+            if code.startswith('#x'):
+                code = code[2:]
+            nm = pfx + '-' + code
+            if nm not in groups:
+                forms.append(nm)
+                groups[nm] = pfx
+            if mnem in sems:
+                done.add(nm)
+    scan._LAST_GROUPS['ez80'] = groups
+    return forms, done & set(forms)
+
+
+def hppa(tree, base, rule=None):
+    """HP PA-RISC: gen/opcodes.lisp's DEFHPPAENC entries matched by :op against DEFHPPA and its FP macros"""
+    return _by_op(tree, base, 'defhppaenc', [
+        {'def': ['defhppa', 'defhppa-int-to-f', 'defhppa-f-to-int', 'defhppa-fbin-f', 'defhppa-fbin-d']},
+    ])
+
+
+def mn10300(tree, base, rule=None):
+    """MN10300/AM33: gen/opcodes.lisp's DEFMNENC entries matched by :op against DEFMN-FAMILY and the
+    branch/parallel macros in flow.lisp, fpu.lisp and dsp.lisp"""
+    top = _heads_present(tree, base)
+    extra = set()
+    # read branch mnemonic tables directly from define-mn-int-branches and define-mn-fcond-branches
+    for path in tree.files(base, tree.loaded(base)):
+        for f in tree.forms(path):
+            if not (isinstance(f, list) and len(f) >= 4 and f[0] == 'defmacro'):
+                continue
+            mname = symbol(f[1])
+            if mname not in top or mname not in ('define-mn-int-branches', 'define-mn-fcond-branches'):
+                continue
+            for sub in sexp.walk(f[3:]):
+                if sub and sub[0] == 'let' and len(sub) >= 2 and isinstance(sub[1], list):
+                    for bind in sub[1]:
+                        if isinstance(bind, list) and len(bind) == 2 and symbol(bind[0]) in ('bpairs', 'lpairs', 'pairs'):
+                            val = bind[1][1] if isinstance(bind[1], list) and bind[1][:1] == ['quote'] else bind[1]
+                            if isinstance(val, list):
+                                for row in val:
+                                    if isinstance(row, list):
+                                        for item in row[:-1]:
+                                            s = symbol(item)
+                                            if s:
+                                                extra.add(s)
+    par_ok = 'define-mn-parallel-insns' in top
+    return _by_op(tree, base, 'defmnenc', [{'def': 'defmn-family'}], extra_ops=extra,
+                  op_pred=(lambda op: '_' in op) if par_ok else None)
+
+
+def ns32k(tree, base, rule):
+    """NS32000: DEFNS32KENC matched against DEFNS32K, DEF-NS32K-BWD (B/W/D) and the expansion-time
+    branch, Scc and FP-conversion families"""
+    import scan
+    m = scan.measure_isa(tree, 'ns32k', {k: v for k, v in rule.items() if k != 'custom'})
+    forms, done = m['forms'], set(m['done'])
+    top = _heads_present(tree, base)
+    ccs = ('eq', 'ne', 'cs', 'cc', 'hi', 'ls', 'gt', 'le', 'fs', 'fc', 'lo', 'hs', 'lt', 'ge', 'ut', 'uf')
+    extra = set()
+    if 'def-ns32k-scc-all' in top:
+        extra |= {'s' + c + s for c in ccs for s in ('b', 'w', 'd')}
+    if 'def-ns32k-branches' in top:
+        extra |= {('br' if c == 'ut' else 'b' + c) for c in ccs}
+    if 'def-ns32k-int-to-flt' in top:
+        extra |= {'mov' + i + f for i in ('b', 'w', 'd') for f in ('f', 'l')}
+    if 'def-ns32k-flt-to-int' in top:
+        extra |= {o + f + i for o in ('round', 'trunc', 'floor') for f in ('f', 'l') for i in ('b', 'w', 'd')}
+    return forms, (done | extra) & set(forms)
+
+
+def rx(tree, base, rule=None):
+    """Renesas RX: gen/opcodes.lisp's DEFRXENC entries matched by :op against DEFRX and DEFRX-FBIN"""
+    return _by_op(tree, base, 'defrxenc', [
+        {'def': 'defrx'},
+        {'def': 'defrx-fbin', 'arg': 1},
+        {'def': 'defrx-fbin', 'arg': 2},
+    ])
+
+
+def wasm(tree, base, rule=None):
+    """WebAssembly: gen/opcodes.lisp's DEFWASM rows verified against the opcode dispatch in flow.lisp,
+    number.lisp, memory.lisp, object.lisp and simd.lisp"""
+    import scan
+    defuns = _defuns(tree, base)
+    body_ops = _case_keywords(defuns.get('wasm-body'))
+    ctrl_ops = _case_keywords(defuns.get('wasm-control'), 'op')
+    obj_ops = _case_keywords(defuns.get('wasm-object'), 'op')
+    mem_ops = _case_keywords(defuns.get('wasm-memory'), 'op')
+    rmw_ops = _case_keywords(defuns.get('wasm-atomic'), 'rmw')
+    if 'wasm-atomic' in defuns:
+        for f in sexp.walk(_defun_body(defuns['wasm-atomic'])):
+            if f and isinstance(f[0], str) and f[0] == 'member' and len(f) >= 3 and f[1] == 'rmw':
+                lst = f[2][1] if isinstance(f[2], list) and f[2][:1] == ['quote'] and len(f[2]) == 2 else f[2]
+                if isinstance(lst, list):
+                    rmw_ops |= {symbol(x) for x in lst if symbol(x) and symbol(x).startswith(':')}
+    simd_ops = _case_keywords(defuns.get('wasm-simd'), 'kind')
+    wide_ops = _case_keywords(defuns.get('wasm-wide-lane'), 'kind')
+    wide_bin = _case_keywords(defuns.get('wasm-wide-lane'), 'op')
+    int_ops = _case_keywords(defuns.get('wasm-int'), 'op')
+    flt_ops = _case_keywords(defuns.get('wasm-float'), 'op')
+    cvt_ops = _case_keywords(defuns.get('wasm-convert'), 'op')
+    widths = _case_keywords(defuns.get('wasm-width'), 'ty')
+    forms, done, groups = [], set(), {}
+    for path in tree.files(base, ['gen/opcodes.lisp']):
+        for f in sexp.walk(tree.forms(path)):
+            if not (f and f[0] == 'defwasm' and len(f) >= 6 and isinstance(f[5], list)):
+                continue
+            nm = str(f[1]).lower() if isinstance(f[1], Str) else symbol(f[1])
+            key = [symbol(x) for x in f[5]]
+            if not (nm and key):
+                continue
+            k0 = key[0]
+            if nm not in groups:
+                forms.append(nm)
+                if k0.startswith(':v'):
+                    groups[nm] = 'simd'
+                elif k0 == ':atomic':
+                    groups[nm] = 'atomic'
+                elif k0 in (':load', ':store', ':memory.size', ':memory.grow', ':memory.copy',
+                            ':memory.fill', ':memory.init', ':data.drop'):
+                    groups[nm] = 'memory'
+                elif k0 in (':const', ':unop', ':binop', ':testop', ':relop', ':cvtop'):
+                    groups[nm] = 'numeric'
+                elif k0 in obj_ops:
+                    groups[nm] = 'gc/table'
+                else:
+                    groups[nm] = 'control'
+            ok = False
+            if k0 in (':const', ':vconst'):
+                ok = k0 in body_ops
+            elif k0 in (':unop', ':binop', ':testop', ':relop'):
+                ty = key[1] if len(key) > 1 else None
+                op = key[2] if len(key) > 2 else None
+                ok = k0 in body_ops and ty in widths and (op in flt_ops if ty in (':f32', ':f64') else op in int_ops)
+            elif k0 == ':cvtop':
+                dst = key[1] if len(key) > 1 else None
+                src = key[2] if len(key) > 2 else None
+                op = key[3] if len(key) > 3 else None
+                ok = k0 in body_ops and dst in widths and src in widths and op in cvt_ops
+            elif k0 in (':load', ':store', ':vload', ':vstore', ':vload_lane', ':vstore_lane'):
+                ok = k0 in body_ops and k0 in mem_ops
+            elif k0 == ':atomic':
+                if k0 in body_ops and 'wasm-atomic' in defuns:
+                    if len(key) > 2 and key[2] == ':fence':
+                        ok = True
+                    elif len(key) > 4:
+                        ok = key[4] in rmw_ops
+                    elif len(key) > 3:
+                        op = key[3]
+                        ok = op in (':notify', ':wait32', ':wait64') or op.startswith((':load', ':store'))
+            elif k0 in body_ops:
+                ok = True
+            elif k0.startswith(':v') and 'wasm-simd' in defuns:
+                ty = key[1] if len(key) > 1 else None
+                if k0 in wide_ops:
+                    if k0 == ':vcvtop':
+                        ok = len(key) > 7 and key[7] in cvt_ops
+                    elif k0 == ':vextbinop':
+                        ok = len(key) > 7 and key[7] in wide_bin
+                    else:
+                        ok = True
+                elif k0 in simd_ops:
+                    op = (key[2] if ty == ':v128' else key[4]) if len(key) > (2 if ty == ':v128' else 4) else None
+                    if k0 in (':vunop', ':vvunop', ':vbinop', ':vvbinop', ':vrelop', ':vshiftop',
+                              ':vternop', ':vvternop'):
+                        ok = ty in widths and (op in flt_ops if ty in (':f32', ':f64') else op in int_ops)
+                    else:
+                        ok = True
+            elif k0 in ctrl_ops or k0 in obj_ops:
+                ok = True
+            if ok:
+                done.add(nm)
+    scan._LAST_GROUPS['wasm'] = groups
+    return forms, done & set(forms)
