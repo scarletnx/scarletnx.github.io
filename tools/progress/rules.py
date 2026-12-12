@@ -188,9 +188,9 @@ ISAS = {
                forms=[{'def': 'defgsreg'}],
                sem=[{'def': 'defgsreg', 'body': 2}, {'def': 'greg'}],
                note='a register that only configures is done when draw.lisp or a transfer reads it with GREG'),
-    # GameCube GX: no table (its opcodes, CP/XF/BP writes are a COND in cmd.lisp): nothing to count
-    'gx': dict(kind='gpu', forms=[],
-               note='no definition table: the opcodes are cases of cmd.lisp, not definitions'),
+    # GameCube GX: FIFO command opcodes from GX-FIFO-BYTE, primitive dispatch from COMMAND/ASSEMBLE, active BP writes from BP-WRITE (custom gx)
+    'gx': dict(kind='gpu', custom='gx',
+               note='counted from the FIFO command and BP-write dispatch in cmd.lisp; lines, line strips and points hit +gap-primitive+ and show grey'),
     # SceGxm as commands: DEFGXM per call, its body the effect on the state
     'gxm': dict(kind='api',
                 forms=[{'def': 'defgxm'}],
@@ -277,9 +277,9 @@ ISAS = {
                 groups=[{'def': 'mtl-command', 'files': ['gen/cmds.lisp'], 'arg': [1, 2], 'group': 1}],
                 forms=[{'def': 'mtl-command', 'files': ['gen/cmds.lisp'], 'arg': [1, 2], 'join': '::'}],
                 sem=[{'def': 'defmtl', 'join': '::'}]),
-    # DS 2D engines: registers only, no commands and no table (README: "not an ISA")
-    'nds2d': dict(kind='gpu', forms=[],
-                  note='not an ISA: registers only, no command table'),
+    # DS 2D engines: hardware I/O registers read via REG16/REG32 and dispatched by E2D-IO-WRITE/READ (custom nds2d)
+    'nds2d': dict(kind='gpu', custom='nds2d',
+                  note='register-driven 2D engines (no command stream): counted from hardware I/O register offsets accessed across state.lisp, line.lisp, obj.lisp and cap.lisp'),
     # DS geometry engine: its commands (DEFGX, GBATEK's set), each with its body
     'ndsgx': dict(kind='gpu',
                   forms=[{'def': 'defgx'}],
@@ -434,9 +434,9 @@ ISAS = {
                         {'def': 'defsr', 'prefix': ['rsr.', 'wsr.', 'xsr.'], 'plist': {':undescribed': None}}],
                    note='the definitions are most of the table; the indexed registers (DEFSR-LEVELS) and MAC16 '
                         '(DEF-MAC16) are made by loops and not counted; a DEFSR with :rsr/:wsr/:xsr nil counts all three'),
-    # Z80: a decoder by hand (exec.lisp's CASEs over the opcode bytes), no table of forms in the repo
-    'z80': dict(kind='cpu', forms=[],
-                note='no table of forms: the decoder is written by hand (exec.lisp), nothing to count'),
+    # Z80: opcode pages discovered from Z80-STEP's prefix dispatch and evaluated through exec.lisp's decoders (custom z80)
+    'z80': dict(kind='cpu', custom='z80',
+                note='counted from exec.lisp\'s orthogonal decoders (unprefixed, CB, DD CB, FD CB and defined ED opcodes); unallocated ED NOPs are excluded'),
 }
 
 # The machines' components: one cell each, the same list for every machine (about.html). A component

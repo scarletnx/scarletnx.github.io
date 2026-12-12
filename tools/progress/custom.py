@@ -444,3 +444,723 @@ def r700(tree, base, rule=None):
             mark(fmt, 'mem_op', vals)
 
     return forms, done & set(forms)
+
+
+def _defuns(tree, base):
+    """all (defun name ...) definitions in BASE's loaded files, keyed by lower-case name"""
+    out = {}
+    for path in tree.files(base, tree.loaded(base)):
+        for f in sexp.walk(tree.forms(path)):
+            if f and f[0] == 'defun' and len(f) > 2 and symbol(f[1]):
+                out[symbol(f[1])] = f
+    return out
+
+
+def _defun_body(fn):
+    """body forms of a DEFUN, skipping docstring and top-level (declare ...)"""
+    body = list(fn[3:])
+    if body and isinstance(body[0], Str):
+        body = body[1:]
+    while body and isinstance(body[0], list) and body[0] and body[0][0] == 'declare':
+        body = body[1:]
+    return body
+
+
+def _has_call(forms, names):
+    """True when any nested form inside FORMS calls a function in NAMES"""
+    for f in sexp.walk(forms):
+        if f and isinstance(f[0], str) and f[0] in names:
+            return True
+    return False
+
+
+def _eval_int(expr, env):
+    """evaluate a pure integer Lisp expression under ENV, or None when non-constant"""
+    if isinstance(expr, str) and not isinstance(expr, Str):
+        if expr in env:
+            return env[expr]
+        return _lisp_int(expr)
+    if not isinstance(expr, list) or not expr:
+        return None
+    op = expr[0]
+    if op == '+':
+        total = 0
+        for a in expr[1:]:
+            v = _eval_int(a, env)
+            if v is None:
+                return None
+            total += v
+        return total
+    if op == '-' and len(expr) >= 2:
+        vals = [_eval_int(a, env) for a in expr[1:]]
+        if any(v is None for v in vals):
+            return None
+        return -vals[0] if len(vals) == 1 else vals[0] - sum(vals[1:])
+    if op == '*':
+        prod = 1
+        for a in expr[1:]:
+            v = _eval_int(a, env)
+            if v is None:
+                return None
+            prod *= v
+        return prod
+    if op == 'ash' and len(expr) == 3:
+        a, b = _eval_int(expr[1], env), _eval_int(expr[2], env)
+        if a is None or b is None:
+            return None
+        return a << b if b >= 0 else a >> (-b)
+    if op == 'logand' and len(expr) >= 2:
+        vals = [_eval_int(a, env) for a in expr[1:]]
+        if any(v is None for v in vals):
+            return None
+        acc = vals[0]
+        for v in vals[1:]:
+            acc &= v
+        return acc
+    if op == 'logior' and len(expr) >= 2:
+        vals = [_eval_int(a, env) for a in expr[1:]]
+        if any(v is None for v in vals):
+            return None
+        acc = vals[0]
+        for v in vals[1:]:
+            acc |= v
+        return acc
+    if op == 'mod' and len(expr) == 3:
+        a, b = _eval_int(expr[1], env), _eval_int(expr[2], env)
+        if a is None or not b:
+            return None
+        return a % b
+    return None
+
+
+def _eval_pred(expr, env):
+    """evaluate a pure boolean Lisp test under ENV -> True, False, or None (depends on runtime state)"""
+    if expr == 't':
+        return True
+    if expr == 'nil':
+        return False
+    if not isinstance(expr, list) or not expr:
+        return None
+    op = expr[0]
+    if op == 'and':
+        unknown = False
+        for sub in expr[1:]:
+            r = _eval_pred(sub, env)
+            if r is False:
+                return False
+            if r is None:
+                unknown = True
+        return None if unknown else True
+    if op == 'or':
+        unknown = False
+        for sub in expr[1:]:
+            r = _eval_pred(sub, env)
+            if r is True:
+                return True
+            if r is None:
+                unknown = True
+        return None if unknown else False
+    if op == 'not' and len(expr) == 2:
+        r = _eval_pred(expr[1], env)
+        return None if r is None else not r
+    if op in ('=', '/=', '<', '<=', '>', '>=') and len(expr) == 3:
+        a, b = _eval_int(expr[1], env), _eval_int(expr[2], env)
+        if a is None or b is None:
+            return None
+        return {'=': a == b, '/=': a != b, '<': a < b, '<=': a <= b, '>': a > b, '>=': a >= b}[op]
+    if op == 'logbitp' and len(expr) == 3:
+        bit, val = _eval_int(expr[1], env), _eval_int(expr[2], env)
+        if bit is None or val is None:
+            return None
+        return bool((val >> bit) & 1)
+    return None
+
+
+def _eval_dispatch(forms, env, default_used=False):
+    """walk nested LET/LET*/PROGN/CASE/COND/IF dispatch over ENV -> (leaf_forms, default_used) or (None, False)"""
+    forms = [f for f in forms if not (isinstance(f, list) and f and f[0] == 'declare') and not isinstance(f, Str)]
+    if not forms:
+        return [], default_used
+    # follow the dispatching form inside a body (typically the last or only non-nil form)
+    target = None
+    for f in forms:
+        if isinstance(f, list) and f and f[0] in ('let', 'let*', 'progn', 'case', 'cond', 'if'):
+            target = f
+    if target is None:
+        return forms, default_used
+    head = target[0]
+    if head in ('let', 'let*') and len(target) >= 3 and isinstance(target[1], list):
+        sub_env = dict(env)
+        for b in target[1]:
+            if isinstance(b, list) and len(b) == 2 and isinstance(b[0], str):
+                v = _eval_int(b[1], sub_env if head == 'let*' else env)
+                if v is not None:
+                    sub_env[b[0]] = v
+        return _eval_dispatch(target[2:], sub_env, default_used)
+    if head == 'progn':
+        return _eval_dispatch(target[1:], env, default_used)
+    if head == 'if' and len(target) >= 3:
+        r = _eval_pred(target[1], env)
+        if r is True:
+            return _eval_dispatch([target[2]], env, default_used)
+        if r is False:
+            return _eval_dispatch([target[3]] if len(target) > 3 else [], env, default_used)
+        return forms, default_used
+    if head == 'case' and len(target) >= 3:
+        val = _eval_int(target[1], env)
+        if val is None:
+            return forms, default_used
+        for clause in target[2:]:
+            if not isinstance(clause, list) or not clause:
+                continue
+            key = clause[0]
+            if key in ('t', 'otherwise'):
+                return _eval_dispatch(clause[1:], env, True)
+            keys = key if isinstance(key, list) else [key]
+            if any(_lisp_int(k) == val for k in keys):
+                return _eval_dispatch(clause[1:], env, False)
+        return None, False
+    if head == 'cond' and len(target) >= 2:
+        for clause in target[1:]:
+            if not isinstance(clause, list) or not clause:
+                continue
+            test = clause[0]
+            if test in ('t', 'otherwise'):
+                return _eval_dispatch(clause[1:], env, True)
+            r = _eval_pred(test, env)
+            if r is True:
+                return _eval_dispatch(clause[1:], env, False)
+            if r is None:
+                return forms, default_used
+        return None, False
+    return forms, default_used
+
+
+def _z80_leaf_status(leaf, defuns, env):
+    """classify a reached Z80 dispatch leaf: 'refused', 'empty', 'nop', or 'ok'"""
+    if leaf is None:
+        return 'refused'
+    body = [f for f in leaf if f != 'nil']
+    if not body:
+        return 'empty'
+    if _has_call(body, {'raise', 'z80-refuse'}):
+        return 'refused'
+    for f in sexp.walk(body):
+        if f and f[0] == 'setf':
+            for i in range(1, len(f) - 1, 2):
+                place = f[i]
+                if isinstance(place, list) and place and place[0] in ('z80-refused', 'z80-exc'):
+                    v = _eval_int(f[i + 1], env)
+                    if v is None or v != 0:
+                        return 'refused'
+    for helper in ('z80-alu', 'z80-rot'):
+        if helper in defuns and _has_call(body, {helper}):
+            hleaf, _ = _eval_dispatch(_defun_body(defuns[helper]), {'op': env['y']})
+            if hleaf is None or _has_call(hleaf, {'raise', 'z80-refuse'}):
+                return 'refused'
+    if len(body) == 1 and isinstance(body[0], list) and body[0] and body[0][0] == 'z80-add-cycles':
+        return 'nop'
+    return 'ok'
+
+
+def z80(tree, base, rule=None):
+    """Zilog Z80: opcode pages discovered from Z80-STEP's prefix dispatch and evaluated through the
+    orthogonal decoders in exec.lisp (Z80-EXEC-MAIN, Z80-EXEC-CB, Z80-EXEC-ED) and sem.lisp"""
+    import scan
+    defuns = _defuns(tree, base)
+    step = defuns.get('z80-step')
+    if not step:
+        return [], set()
+
+    # discover index prefixes (DD/FD inside the prefix loop) and escape prefixes (CB/ED) from z80-step
+    index_prefixes = {}    # byte -> idx integer
+    escape_prefixes = {}   # byte -> handler defun name
+    main_fn = None
+
+    def scan_step(node, in_loop=False):
+        nonlocal main_fn
+        if not isinstance(node, list) or not node:
+            return
+        head = node[0]
+        if head == 'loop':
+            for child in node[1:]:
+                scan_step(child, True)
+            return
+        if head == 'cond':
+            for clause in node[1:]:
+                if not isinstance(clause, list) or not clause:
+                    continue
+                test = clause[0]
+                if (isinstance(test, list) and len(test) == 3 and test[0] == '='
+                        and (test[1] == 'op' or test[2] == 'op')):
+                    b = _lisp_int(test[2] if test[1] == 'op' else test[1])
+                    if b is None:
+                        continue
+                    if in_loop:
+                        for sub in sexp.walk(clause[1:]):
+                            if sub and sub[0] == 'setq':
+                                for i in range(1, len(sub) - 1, 2):
+                                    if sub[i] == 'idx' and _lisp_int(sub[i + 1]) is not None:
+                                        index_prefixes[b] = _lisp_int(sub[i + 1])
+                    else:
+                        for sub in sexp.walk(clause[1:]):
+                            if sub and isinstance(sub[0], str) and sub[0] in defuns:
+                                escape_prefixes[b] = sub[0]
+                                break
+                elif not in_loop and test in ('t', 'otherwise'):
+                    for sub in sexp.walk(clause[1:]):
+                        if sub and isinstance(sub[0], str) and sub[0] in defuns and sub[0] != 'z80-step':
+                            main_fn = sub[0]
+                            break
+            return
+        for child in node[1:]:
+            scan_step(child, in_loop)
+
+    for form in _defun_body(step):
+        scan_step(form)
+    if not main_fn or main_fn not in defuns:
+        return [], set()
+
+    all_prefixes = set(index_prefixes) | set(escape_prefixes)
+    forms, done, groups = [], set(), {}
+
+    def op_env(op, idx=0):
+        x = (op >> 6) & 3
+        y = (op >> 3) & 7
+        z = op & 7
+        return {'op': op, 'x': x, 'y': y, 'z': z, 'p': y >> 1, 'q': y & 1, 'idx': idx}
+
+    # unprefixed page (all bytes except prefix bytes intercepted by z80-step)
+    main_body = _defun_body(defuns[main_fn])
+    for op in range(256):
+        if op in all_prefixes:
+            continue
+        name = 'op-%02x' % op
+        forms.append(name)
+        groups[name] = 'main'
+        env = op_env(op, 0)
+        leaf, _ = _eval_dispatch(main_body, env)
+        if _z80_leaf_status(leaf, defuns, env) in ('ok', 'nop'):
+            done.add(name)
+
+    # escape prefix pages (e.g. CB, DDCB, FDCB, ED)
+    for pfx in sorted(escape_prefixes):
+        fn_name = escape_prefixes[pfx]
+        fn_body = _defun_body(defuns[fn_name])
+        params = [symbol(p) for p in defuns[fn_name][2]] if isinstance(defuns[fn_name][2], list) else []
+        tag = '%02x' % pfx
+        if 'idx' in params:
+            # indexed escape page (CB, plus DD CB / FD CB when z80-step has index prefixes and body branches on idx)
+            variants = [(tag, 0)]
+            if any(f and f[0] == 'if' and _has_call([f[1]], {'>', '/=', '='}) and 'idx' in str(f[1])
+                   for f in sexp.walk(fn_body)):
+                for ipfx, idx_val in sorted(index_prefixes.items()):
+                    variants.append(('%02x%s' % (ipfx, tag), idx_val))
+            for grp, idx_val in variants:
+                for op in range(256):
+                    name = '%s-%02x' % (grp, op)
+                    forms.append(name)
+                    groups[name] = grp
+                    env = op_env(op, idx_val)
+                    leaf, _ = _eval_dispatch(fn_body, env)
+                    if _z80_leaf_status(leaf, defuns, env) == 'ok':
+                        done.add(name)
+        else:
+            # unindexed escape page (ED): exclude unallocated default-arm cycle-only NOPs
+            for op in range(256):
+                env = op_env(op, 0)
+                leaf, used_default = _eval_dispatch(fn_body, env)
+                status = _z80_leaf_status(leaf, defuns, env)
+                if status == 'nop' and used_default:
+                    continue
+                name = '%s-%02x' % (tag, op)
+                forms.append(name)
+                groups[name] = tag
+                if status == 'ok':
+                    done.add(name)
+
+    scan._LAST_GROUPS['z80'] = groups
+    return forms, done & set(forms)
+
+
+def gx(tree, base, rule=None):
+    """GameCube GX: FIFO command opcodes from GX-FIFO-BYTE, primitive dispatch from COMMAND and
+    ASSEMBLE (lines and points hit +gap-primitive+ and show grey), and active BP writes from BP-WRITE"""
+    import scan
+    defuns = _defuns(tree, base)
+    fifo = defuns.get('gx-fifo-byte')
+    if not fifo:
+        return [], set()
+
+    # find the opcode-length COND over B inside gx-fifo-byte
+    fifo_cond = None
+    for f in sexp.walk(_defun_body(fifo)):
+        if f and f[0] == 'cond' and any(isinstance(c, list) and c and 'b' in str(c[0]) for c in f[1:]):
+            fifo_cond = f
+            break
+    if not fifo_cond:
+        return [], set()
+
+    cmd_cond = None
+    if 'command' in defuns:
+        for f in sexp.walk(_defun_body(defuns['command'])):
+            if f and f[0] == 'cond' and any(isinstance(c, list) and c and 'op' in str(c[0]) for c in f[1:]):
+                cmd_cond = f
+                break
+    asm_body = _defun_body(defuns['assemble']) if 'assemble' in defuns else None
+
+    forms, done, groups = [], set(), {}
+    for b in range(256):
+        matched = None
+        for clause in fifo_cond[1:]:
+            if not isinstance(clause, list) or not clause:
+                continue
+            if clause[0] in ('t', 'otherwise'):
+                matched = None
+                break
+            if _eval_pred(clause[0], {'b': b}) is True:
+                matched = clause
+                break
+        if matched is None or _has_call(matched[1:], {'gx-gap', 'raise'}):
+            continue
+        need = _eval_int(matched[-1], {'b': b})
+        if need == 0:
+            name = 'op-%02x' % b
+            forms.append(name)
+            groups[name] = 'cmd'
+            done.add(name)
+            continue
+        if not cmd_cond:
+            name = 'op-%02x' % b
+            forms.append(name)
+            groups[name] = 'cmd'
+            continue
+        # match against command's COND over op
+        c_clause, is_draw = None, False
+        for clause in cmd_cond[1:]:
+            if not isinstance(clause, list) or not clause:
+                continue
+            if clause[0] in ('t', 'otherwise'):
+                c_clause, is_draw = clause, True
+                break
+            if _eval_pred(clause[0], {'op': b}) is True:
+                c_clause = clause
+                break
+        if c_clause is None:
+            continue
+        if not is_draw:
+            name = 'op-%02x' % b
+            forms.append(name)
+            groups[name] = 'cmd'
+            if not _has_call(c_clause[1:], {'gx-gap', 'raise'}):
+                done.add(name)
+        else:
+            name = 'draw-%02x' % b
+            forms.append(name)
+            groups[name] = 'draw'
+            gapped = False
+            for w in sexp.walk(c_clause[1:]):
+                if w and w[0] == 'when' and len(w) >= 3 and _has_call(w[2:], {'gx-gap', 'raise'}):
+                    if _eval_pred(w[1], {'op': b}) is True:
+                        gapped = True
+                        break
+            asm_ok = True
+            if asm_body is not None:
+                leaf, used_default = _eval_dispatch(asm_body, {'prim': b & 0xF8})
+                if leaf is None or (used_default and [x for x in leaf if x != 'nil'] == []) \
+                        or _has_call(leaf, {'gx-gap', 'raise'}):
+                    asm_ok = False
+            if not gapped and asm_ok:
+                done.add(name)
+
+    # active BP action registers dispatched by bp-write
+    if 'bp-write' in defuns:
+        bp_cond = None
+        for f in sexp.walk(_defun_body(defuns['bp-write'])):
+            if f and f[0] == 'cond' and any(isinstance(c, list) and c and 'reg' in str(c[0]) for c in f[1:]):
+                bp_cond = f
+                break
+        if bp_cond:
+            for reg in range(256):
+                env = {'reg': reg}
+                hit, ok = False, False
+                for clause in bp_cond[1:]:
+                    if not isinstance(clause, list) or not clause:
+                        continue
+                    test = clause[0]
+                    if test in ('t', 'otherwise'):
+                        # inspect nested (case reg ...) inside the default BP store arm
+                        for sub in sexp.walk(clause[1:]):
+                            if sub and sub[0] == 'case' and len(sub) > 2 and sub[1] == 'reg':
+                                for sc in sub[2:]:
+                                    if not isinstance(sc, list) or not sc or sc[0] in ('t', 'otherwise'):
+                                        continue
+                                    ks = sc[0] if isinstance(sc[0], list) else [sc[0]]
+                                    if any(_lisp_int(k) == reg for k in ks):
+                                        hit = True
+                                        ok = not _has_call(sc[1:], {'gx-gap', 'raise'})
+                                        break
+                                break
+                        break
+                    r = _eval_pred(test, env)
+                    if r is True or r is None:
+                        # r is None when test constrains reg AND a runtime bit (e.g. logbitp 23 v)
+                        hit = True
+                        ok = not _has_call(clause[1:], {'gx-gap', 'raise'})
+                        break
+                if hit:
+                    name = 'bp-%02x' % reg
+                    forms.append(name)
+                    groups[name] = 'bp'
+                    if ok:
+                        done.add(name)
+
+    scan._LAST_GROUPS['gx'] = groups
+    return forms, done & set(forms)
+
+
+def _eval_int_set(expr, env_sets):
+    """evaluate integer Lisp expression EXPR over small sets of integer bindings in ENV_SETS"""
+    if isinstance(expr, str) and not isinstance(expr, Str):
+        if expr in env_sets:
+            return set(env_sets[expr])
+        v = _lisp_int(expr)
+        return {v} if v is not None else set()
+    if not isinstance(expr, list) or not expr:
+        return set()
+    op = expr[0]
+    if op not in ('+', '-', '*', 'ash', 'logand', 'logior', 'mod'):
+        return set()
+    arg_sets = [_eval_int_set(a, env_sets) for a in expr[1:]]
+    if any(not s or len(s) > 32 for s in arg_sets):
+        return set()
+    # Cartesian product over small sets
+    combos = [()]
+    for s in arg_sets:
+        combos = [c + (v,) for c in combos for v in sorted(s)]
+        if len(combos) > 64:
+            return set()
+    out = set()
+    for vals in combos:
+        if op == '+':
+            out.add(sum(vals))
+        elif op == '-':
+            out.add(-vals[0] if len(vals) == 1 else vals[0] - sum(vals[1:]))
+        elif op == '*':
+            p = 1
+            for v in vals:
+                p *= v
+            out.add(p)
+        elif op == 'ash' and len(vals) == 2:
+            out.add(vals[0] << vals[1] if vals[1] >= 0 else vals[0] >> (-vals[1]))
+        elif op == 'logand':
+            acc = vals[0]
+            for v in vals[1:]:
+                acc &= v
+            out.add(acc)
+        elif op == 'logior':
+            acc = vals[0]
+            for v in vals[1:]:
+                acc |= v
+            out.add(acc)
+        elif op == 'mod' and len(vals) == 2 and vals[1]:
+            out.add(vals[0] % vals[1])
+    return out
+
+
+def _refine_env_sets(test, env_sets):
+    """narrow variable value sets in ENV_SETS using simple integer predicates in TEST"""
+    out = {k: set(v) for k, v in env_sets.items()}
+    if not isinstance(test, list) or not test:
+        return out
+    op = test[0]
+    if op == 'and':
+        for sub in test[1:]:
+            out = _refine_env_sets(sub, out)
+        return out
+    if op == 'or':
+        # union of each branch's refinements per variable
+        branches = [_refine_env_sets(sub, env_sets) for sub in test[1:]]
+        for k in list(out):
+            if any(b[k] != env_sets[k] for b in branches):
+                out[k] = set().union(*(b[k] for b in branches))
+        return out
+    if op in ('=', '/=', '<', '<=', '>', '>=') and len(test) == 3:
+        var, c = None, None
+        if isinstance(test[1], str) and test[1] in out and _lisp_int(test[2]) is not None:
+            var, c, cmp_op = test[1], _lisp_int(test[2]), op
+        elif isinstance(test[2], str) and test[2] in out and _lisp_int(test[1]) is not None:
+            flip = {'=': '=', '/=': '/=', '<': '>', '<=': '>=', '>': '<', '>=': '<='}
+            var, c, cmp_op = test[2], _lisp_int(test[1]), flip[op]
+        if var is not None:
+            fn = {'=': lambda x: x == c, '/=': lambda x: x != c, '<': lambda x: x < c,
+                  '<=': lambda x: x <= c, '>': lambda x: x > c, '>=': lambda x: x >= c}[cmp_op]
+            out[var] = {x for x in out[var] if fn(x)}
+    return out
+
+
+def _subtract_env_sets(test, env_sets):
+    """remove values from ENV_SETS that are guaranteed to satisfy TEST (for subsequent COND clauses)"""
+    out = {k: set(v) for k, v in env_sets.items()}
+    if not isinstance(test, list) or not test:
+        return out
+    op = test[0]
+    if op == 'or':
+        # if any disjunct is unconditionally true for a value, that value never reaches later clauses
+        for sub in test[1:]:
+            out = _subtract_env_sets(sub, out)
+        return out
+    if op in ('=', '/=', '<', '<=', '>', '>=') and len(test) == 3:
+        neg = {'=': '/=', '/=': '=', '<': '>=', '<=': '>', '>': '<=', '>=': '<'}
+        return _refine_env_sets([neg[op], test[1], test[2]], out)
+    return out
+
+
+def nds2d(tree, base, rule=None):
+    """DS 2D engines: hardware I/O registers accessed via REG16/REG32 and E2D-IO-WRITE across
+    the engine's files (and any readable registers in E2D-IO-READ not yet consumed)"""
+    defuns = _defuns(tree, base)
+    if not defuns:
+        return [], set()
+
+    # read the register file size from (defstruct (e2d ...) ... (regs (make-array N ...)))
+    reg_size = 112
+    for path in tree.files(base, tree.loaded(base)):
+        for f in sexp.walk(tree.forms(path)):
+            if f and f[0] == 'defstruct' and len(f) > 2:
+                for slot in f[2:]:
+                    if isinstance(slot, list) and len(slot) >= 2 and slot[0] == 'regs' \
+                            and isinstance(slot[1], list) and len(slot[1]) >= 2 and slot[1][0] == 'make-array':
+                        n = _lisp_int(slot[1][1])
+                        if n:
+                            reg_size = n
+
+    params = {name: [symbol(p) for p in fn[2]] if isinstance(fn[2], list) else []
+              for name, fn in defuns.items()}
+    domains = {name: {} for name in defuns}
+
+    def walk_expr(expr, env, on_call=None, on_reg=None):
+        if not isinstance(expr, list) or not expr:
+            return
+        head = expr[0]
+        if head == 'declare':
+            return
+        if head == 'dotimes' and len(expr) >= 3 and isinstance(expr[1], list) and len(expr[1]) >= 2:
+            var = symbol(expr[1][0])
+            nvals = _eval_int_set(expr[1][1], env)
+            sub = dict(env)
+            if var and len(nvals) == 1:
+                n = next(iter(nvals))
+                if 0 < n <= 16:
+                    sub[var] = set(range(n))
+            for b in expr[2:]:
+                walk_expr(b, sub, on_call, on_reg)
+            return
+        if head in ('let', 'let*') and len(expr) >= 3 and isinstance(expr[1], list):
+            sub = dict(env)
+            for b in expr[1]:
+                if isinstance(b, list) and len(b) == 2 and isinstance(b[0], str):
+                    walk_expr(b[1], sub if head == 'let*' else env, on_call, on_reg)
+                    vals = _eval_int_set(b[1], sub if head == 'let*' else env)
+                    if vals:
+                        sub[b[0]] = vals
+            for b in expr[2:]:
+                walk_expr(b, sub, on_call, on_reg)
+            return
+        if head == 'cond':
+            rem = {k: set(v) for k, v in env.items()}
+            for clause in expr[1:]:
+                if not isinstance(clause, list) or not clause:
+                    continue
+                test = clause[0]
+                if test in ('t', 'otherwise'):
+                    branch = rem
+                else:
+                    walk_expr(test, rem, on_call, on_reg)
+                    branch = _refine_env_sets(test, rem)
+                    rem = _subtract_env_sets(test, rem)
+                for b in clause[1:]:
+                    walk_expr(b, branch, on_call, on_reg)
+            return
+        if head in ('if', 'when', 'unless') and len(expr) >= 3:
+            walk_expr(expr[1], env, on_call, on_reg)
+            then_env = _refine_env_sets(expr[1], env) if head != 'unless' else env
+            walk_expr(expr[2], then_env, on_call, on_reg)
+            for b in expr[3:]:
+                walk_expr(b, env, on_call, on_reg)
+            return
+        if on_reg is not None and head in ('reg16', 'reg32') and len(expr) >= 3:
+            width = 2 if head == 'reg16' else 4
+            for off in _eval_int_set(expr[2], env):
+                if 0 <= off < reg_size:
+                    on_reg(off, width)
+        if on_call is not None and isinstance(head, str) and head in defuns:
+            on_call(head, expr[1:], env)
+        for sub in expr[1:]:
+            walk_expr(sub, env, on_call, on_reg)
+
+    # fixed-point propagation of small integer parameter domains across internal calls
+    for _ in range(4):
+        changed = False
+
+        def record_call(callee, args, env):
+            nonlocal changed
+            ps = params[callee]
+            for p, a in zip(ps, args):
+                vals = _eval_int_set(a, env)
+                if vals and len(vals) <= 16:
+                    cur = domains[callee].setdefault(p, set())
+                    if not vals <= cur:
+                        cur |= vals
+                        changed = True
+
+        for name, fn in defuns.items():
+            for form in _defun_body(fn):
+                walk_expr(form, domains[name], on_call=record_call)
+        if not changed:
+            break
+
+    consumed = {}  # offset -> width in bytes (2 or 4)
+
+    def record_reg(off, width):
+        consumed[off] = max(consumed.get(off, 0), width)
+
+    for name, fn in defuns.items():
+        for form in _defun_body(fn):
+            walk_expr(form, domains[name], on_reg=record_reg)
+
+    # special write-only register dispatch in e2d-io-write (e.g. (= addr #x68) DISP_MMEM_FIFO)
+    if 'e2d-io-write' in defuns:
+        for f in sexp.walk(_defun_body(defuns['e2d-io-write'])):
+            if f and f[0] == '=' and len(f) == 3 and (f[1] == 'addr' or f[2] == 'addr'):
+                off = _lisp_int(f[2] if f[1] == 'addr' else f[1])
+                if off is not None and 0 <= off < reg_size:
+                    record_reg(off, 4)
+
+    covered_bytes = {off + i for off, w in consumed.items() for i in range(w)}
+    all_regs = set(consumed)
+
+    # include any readable register in e2d-io-read not yet consumed (shows grey until used)
+    if 'e2d-io-read' in defuns:
+        read_pred = None
+        for f in sexp.walk(_defun_body(defuns['e2d-io-read'])):
+            if f and f[0] == 'or' and any('a' in str(sub) for sub in f[1:]):
+                read_pred = f
+                break
+        if read_pred:
+            def eval_read(expr, a):
+                if isinstance(expr, list) and expr and expr[0] == '=' and len(expr) == 3 \
+                        and isinstance(expr[1], list) and expr[1][:1] == ['e2d-id']:
+                    return _lisp_int(expr[2]) == 0
+                if isinstance(expr, list) and expr and expr[0] in ('and', 'or'):
+                    res = [eval_read(s, a) for s in expr[1:]]
+                    return all(res) if expr[0] == 'and' else any(res)
+                return _eval_pred(expr, {'a': a}) is True
+
+            for off in range(0, reg_size, 2):
+                if eval_read(read_pred, off) and off not in covered_bytes:
+                    all_regs.add(off)
+
+    forms = ['reg-%02x' % off for off in sorted(all_regs)]
+    done = {'reg-%02x' % off for off in consumed}
+    return forms, done & set(forms)
