@@ -241,6 +241,124 @@ check('nds2d forms', nm['forms'],
 check('nds2d unread grey', [f for f in nm['forms'] if f not in nm['done']], ['reg-50'])
 shutil.rmtree(nds_root)
 
+# ---- cdc48 (48-bit + 24-bit defc48-24) and new custom ISA measures (arc, bpf, dex, ez80, hppa, mn10300, ns32k, rx, wasm)
+c48_root = tree({
+    'src/isa/cdc48/files.cmake': '',
+    'src/isa/cdc48/ops.lisp': '(c48ops :all (lda #o12 0) (hlt #o00 0) (gap #o77 0))\n',
+    'src/isa/cdc48/sem.lisp': '(defc48 lda (nop))\n',
+    'src/isa/cdc48/sem24.lisp': '(defc48-24 hlt (stop))\n',
+})
+cm = scan.measure_isa(scan.Tree(c48_root), 'cdc48', rules.ISAS['cdc48'])
+check('cdc48 done', sorted(cm['done']), ['hlt', 'lda'])
+check('cdc48 grey', [f for f in cm['forms'] if f not in cm['done']], ['gap'])
+shutil.rmtree(c48_root)
+
+arc_root = tree({
+    'src/isa/arc/files.cmake': '',
+    'src/isa/arc/gen/opcodes.lisp':
+        '(defarcenc add-rr arc32 "0" :bin "add")\n'
+        '(defarcenc adc-rr arc32 "1" :bin "adc")\n'
+        '(defarcenc bad-rr arc16 "2" :bin "bogus")\n',
+    'src/isa/arc/defarc.lisp':
+        '(defun arc-emit-body (bin ops flg fix)\n'
+        '  (cond ((member bin \'("add" "add_s") :test #\'string=) \'(ok))\n'
+        '        ((string= bin "adc") \'(ok))\n'
+        '        (t (error "unhandled ~S" bin))))\n',
+})
+am = scan.measure_isa(scan.Tree(arc_root), 'arc', rules.ISAS['arc'])
+check('arc done', sorted(am['done']), ['adc-rr', 'add-rr'])
+check('arc grey', [f for f in am['forms'] if f not in am['done']], ['bad-rr'])
+shutil.rmtree(arc_root)
+
+ez_root = tree({
+    'src/isa/ez80/files.cmake': '',
+    'src/isa/ez80/gen/opcodes.lisp':
+        '(defez80op #x00 nop ())\n(defez80cb #x01 rlc ((c)))\n(defez80ed #x77 bogus ())\n',
+    'src/isa/ez80/sem.lisp': '(defez80sem nop (ops) nil)\n(defez80sem rlc (ops) nil)\n',
+})
+em = scan.measure_isa(scan.Tree(ez_root), 'ez80', rules.ISAS['ez80'])
+check('ez80 done', sorted(em['done']), ['cb-01', 'op-00'])
+check('ez80 grey', [f for f in em['forms'] if f not in em['done']], ['ed-77'])
+shutil.rmtree(ez_root)
+
+op_root = tree({
+    'src/isa/hppa/files.cmake': '',
+    'src/isa/hppa/gen/opcodes.lisp':
+        '(defhppaenc add-a "0" :op :add)\n(defhppaenc fadd-s "1" :op :fadd_f)\n(defhppaenc gap-a "2" :op :gap)\n',
+    'src/isa/hppa/alu.lisp': '(defhppa add (:doc "Add") nil)\n(defhppa-fbin-f fadd_f fadd "FAdd")\n',
+    'src/isa/rx/files.cmake': '',
+    'src/isa/rx/gen/opcodes.lisp':
+        '(defrxenc add-0 "0" :op :add)\n(defrxenc fadd-m "1" :op :fadd_mr)\n(defrxenc gap-0 "2" :op :gap)\n',
+    'src/isa/rx/alu.lisp': '(defrx add (:doc "Add") nil)\n(defrx-fbin fadd_ir fadd_mr fadd "FAdd")\n',
+    'src/isa/mn10300/files.cmake': '',
+    'src/isa/mn10300/gen/opcodes.lisp':
+        '(defmnenc mov.0 "0" :op :mov :mach :base)\n(defmnenc beq.0 "1" :op :beq :mach :base)\n'
+        '(defmnenc par.0 "2" :op :add_mov :mach :am33)\n(defmnenc gap.0 "3" :op :gap :mach :base)\n',
+    'src/isa/mn10300/alu.lisp':
+        '(defmn-family mov mn-build-mov)\n'
+        '(defmacro define-mn-int-branches () (let ((bpairs \'((beq 8)))) bpairs))\n'
+        '(define-mn-int-branches)\n(define-mn-parallel-insns)\n',
+    'src/isa/ns32k/files.cmake': '',
+    'src/isa/ns32k/gen/opcodes.lisp':
+        '(defns32kenc addb "0")\n(defns32kenc beq "1")\n(defns32kenc seqw "2")\n(defns32kenc gap "3")\n',
+    'src/isa/ns32k/alu.lisp':
+        '(def-ns32k-bwd add (sz) nil)\n(def-ns32k-branches)\n(def-ns32k-scc-all)\n',
+})
+opt = scan.Tree(op_root)
+hm = scan.measure_isa(opt, 'hppa', rules.ISAS['hppa'])
+check('hppa done/grey', (sorted(hm['done']), [f for f in hm['forms'] if f not in hm['done']]),
+      (['add-a', 'fadd-s'], ['gap-a']))
+rm = scan.measure_isa(opt, 'rx', rules.ISAS['rx'])
+check('rx done/grey', (sorted(rm['done']), [f for f in rm['forms'] if f not in rm['done']]),
+      (['add-0', 'fadd-m'], ['gap-0']))
+mnm = scan.measure_isa(opt, 'mn10300', rules.ISAS['mn10300'])
+check('mn10300 done/grey', (sorted(mnm['done']), [f for f in mnm['forms'] if f not in mnm['done']]),
+      (['beq.0', 'mov.0', 'par.0'], ['gap.0']))
+nsm = scan.measure_isa(opt, 'ns32k', rules.ISAS['ns32k'])
+check('ns32k done/grey', (sorted(nsm['done']), [f for f in nsm['forms'] if f not in nsm['done']]),
+      (['addb', 'beq', 'seqw'], ['gap']))
+shutil.rmtree(op_root)
+
+vm_root = tree({
+    'src/isa/bpf/files.cmake': '',
+    'src/isa/bpf/gen/opcodes.lisp':
+        '(defbpf cbpf st (:st) "0")\n(defbpf ebpf add (:alu64 :add :x) "1")\n(defbpf ebpf bad (:alu64 :bogus :x) "2")\n',
+    'src/isa/bpf/alu.lisp': '(defun bpf-math (op w mode classic) (ecase op (:add 1)))\n'
+                            '(defun bpf-width (kind) (ecase kind (:w 32)))\n'
+                            '(defun cbpf-memory (class kind mode) nil)\n'
+                            '(defun cbpf-effect (key) (ecase class ((:st) 1)))\n'
+                            '(defun ebpf-effect (key) (ecase class ((:alu64) 1)))\n',
+    'src/isa/dex/files.cmake': '',
+    'src/isa/dex/gen/opcodes.lisp':
+        '(defdex "nop" #x00 :10x :none (:nop) "0")\n'
+        '(defdex "add-int" #x90 :23x :none (:add :int) "1")\n'
+        '(defdex "bogus" #xff :10x :none (:bogus :int) "2")\n',
+    'src/isa/dex/flow.lisp': '(defun dex-body (key fmt ref) (case op (:nop 1) (t (dex-number key fmt))))\n'
+                             '(defun dex-number (key fmt) (dex-integer op 32))\n'
+                             '(defun dex-integer (op w) (ecase op (:add 1)))\n',
+    'src/isa/wasm/files.cmake': '',
+    'src/isa/wasm/gen/opcodes.lisp':
+        '(defwasm "i32.add" #x6a nil () (:binop :i32 :add))\n'
+        '(defwasm "i32.atomic.rmw.cmpxchg" #xfe #x48 (:memarg) (:atomic :i32 :atomic :rmw :cmpxchg))\n'
+        '(defwasm "i32.bogus" #xff nil () (:binop :i32 :bogus))\n',
+    'src/isa/wasm/flow.lisp':
+        '(defun wasm-width (ty) (ecase ty ((:i32) 32)))\n'
+        '(defun wasm-int (w op mode) (ecase op (:add 1)))\n'
+        '(defun wasm-atomic (key) (let ((cmp (member rmw \'(:cmpxchg)))) (ecase rmw (:add 1))))\n'
+        '(defun wasm-body (key) (case (first key) ((:binop) 1) (:atomic 2)))\n',
+})
+vmt = scan.Tree(vm_root)
+bm = scan.measure_isa(vmt, 'bpf', rules.ISAS['bpf'])
+check('bpf done/grey', (sorted(bm['done']), [f for f in bm['forms'] if f not in bm['done']]),
+      (['cbpf:st', 'ebpf:add'], ['ebpf:bad']))
+dm = scan.measure_isa(vmt, 'dex', rules.ISAS['dex'])
+check('dex done/grey', (sorted(dm['done']), [f for f in dm['forms'] if f not in dm['done']]),
+      (['add-int', 'nop'], ['bogus']))
+wm = scan.measure_isa(vmt, 'wasm', rules.ISAS['wasm'])
+check('wasm done/grey', (sorted(wm['done']), [f for f in wm['forms'] if f not in wm['done']]),
+      (['i32.add', 'i32.atomic.rmw.cmpxchg'], ['i32.bogus']))
+shutil.rmtree(vm_root)
+
 # ---- machines: components, a skeleton, a shared area, a function table
 
 
