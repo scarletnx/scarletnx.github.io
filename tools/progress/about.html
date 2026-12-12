@@ -101,8 +101,8 @@ construction.</li>
 <li>rsx and nv2a count a store-only method as done when code reads it.</li>
 <li>hexagon's refused forms are read from xspe's refusal goldens (<code>tests/golden/hexagon_refusals_v*.out</code>).</li>
 <li>Orbis counts by NID, whatever the library; names no table holds (xspe's own calls) are not counted.</li>
-<li>No count: gx, nds2d, z80 (no table of their forms); the machines and areas the <a href="machines.html">machines
-page</a> lists as not counted.</li>
+<li>z80, gx and nds2d have no separate opcode table: <code>custom.py</code> measures them from their decoder dispatch and I/O register accesses.</li>
+<li>Not counted: the machines and areas the <a href="machines.html">machines page</a> lists as not counted.</li>
 </ul>
 
 <h2><a name="making">Making it</a></h2>

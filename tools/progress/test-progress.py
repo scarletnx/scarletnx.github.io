@@ -155,6 +155,92 @@ check('r700 remaining', [f for f in rm['forms'] if f not in rm['done']],
       ['op2_inst_frexp_64', 'op3_inst_muladd_64', 'tex_inst_get_number_of_samples'])
 shutil.rmtree(r7_root)
 
+# ---- custom measures: z80, gx, nds2d
+z80_root = tree({
+    'src/isa/z80/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/sem.lisp '
+                               '${CMAKE_CURRENT_LIST_DIR}/exec.lisp)\n',
+    'src/isa/z80/sem.lisp':
+        '(defun z80-alu (cpu op v) (case op (0 1) (1 1) (2 1) (3 1) (4 1) (5 1) (6 1) (t 1)))\n'
+        '(defun z80-rot (cpu op v) (case op (0 1) (1 1) (2 1) (3 1) (4 1) (5 1) (6 1) (t 1)))\n',
+    'src/isa/z80/exec.lisp':
+        '(defun z80-exec-cb (cpu idx)\n'
+        '  (let ((x (ash op -6)) (y (logand (ash op -3) 7)))\n'
+        '    (if (> idx 0)\n'
+        '        (case x (0 (z80-rot cpu y 0)) (1 (z80-bit cpu y 0 0)) (2 (setq r 1)) (t (setq r 2)))\n'
+        '        (case x (0 (z80-rot cpu y 0)) (1 (z80-bit cpu y 0 0)) (2 (setq r 1)) (t (setq r 2))))))\n'
+        '(defun z80-exec-ed (cpu)\n'
+        '  (let* ((x (ash op -6)) (y (logand (ash op -3) 7)) (z (logand op 7)))\n'
+        '    (cond ((= x 1)\n'
+        '           (case z (0 (setq a 1)) (4 (raise :not-described)) (t (z80-add-cycles cpu 8))))\n'
+        '          (t (z80-add-cycles cpu 8)))))\n'
+        '(defun z80-exec-main (cpu op idx prev-q)\n'
+        '  (let ((x (ash op -6)) (y (logand (ash op -3) 7)) (z (logand op 7)))\n'
+        '    (case x\n'
+        '      (0 (if (and (= y 0) (= z 0)) (z80-add-cycles cpu 4) (setq a 1)))\n'
+        '      (1 (if (and (= y 6) (= z 6)) (raise :not-described) (setq a 2)))\n'
+        '      (2 (z80-alu cpu y 0))\n'
+        '      (t (setq a 3)))))\n'
+        '(defun z80-step (cpu)\n'
+        '  (let ((idx 0) (op 0))\n'
+        '    (loop (cond ((= op #xDD) (setq idx 1)) ((= op #xFD) (setq idx 2)) (t (return))))\n'
+        '    (cond ((= op #xED) (z80-exec-ed cpu))\n'
+        '          ((= op #xCB) (z80-exec-cb cpu idx))\n'
+        '          (t (z80-exec-main cpu op idx 0)))))\n',
+})
+zm = scan.measure_isa(scan.Tree(z80_root), 'z80', rules.ISAS['z80'])
+check('z80 total', len(zm['forms']), 252 + 256 * 3 + 16)
+check('z80 done', len(zm['done']), 251 + 256 * 3 + 8)
+check('z80 main halt refused', 'op-76' in zm['forms'] and 'op-76' not in zm['done'], True)
+check('z80 ed refused', sorted(f for f in zm['forms'] if f.startswith('ed-') and f not in zm['done']),
+      ['ed-44', 'ed-4c', 'ed-54', 'ed-5c', 'ed-64', 'ed-6c', 'ed-74', 'ed-7c'])
+check('z80 groups', sorted(set(zm['groups'].values())), ['cb', 'ddcb', 'ed', 'fdcb', 'main'])
+shutil.rmtree(z80_root)
+
+gx_root = tree({
+    'src/isa/gx/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/cmd.lisp)\n',
+    'src/isa/gx/cmd.lisp':
+        '(defun bp-write (g w)\n'
+        '  (cond ((= reg #xFE) (setf (fl-bp-mask g) v))\n'
+        '        ((and (>= reg #xE0) (<= reg #xE1) (logbitp 23 v)) (setf (aref k 0) v))\n'
+        '        (t (case reg (#x45 (incf f)) (#x52 (gx-copy g)) (t nil)))))\n'
+        '(defun assemble (g prim n)\n'
+        '  (case prim ((#x80 #x88) (draw)) (#x90 (draw)) (t nil)))\n'
+        '(defun command (g)\n'
+        '  (cond ((= op #x08) (cp-wr)) ((= op #x61) (bp-write g 0))\n'
+        '        (t (when (>= op #x98) (gx-gap g +gap-primitive+)))))\n'
+        '(defun gx-fifo-byte (g b)\n'
+        '  (let ((need (cond ((= b #x08) 5) ((= b #x61) 4) ((and (>= b #x80) (< b #xA0)) 2)\n'
+        '                    ((= b #x00) 0) (t (gx-gap g +gap-opcode+) 0)))) need))\n',
+})
+gm = scan.measure_isa(scan.Tree(gx_root), 'gx', rules.ISAS['gx'])
+check('gx total', len(gm['forms']), 3 + 32 + 5)
+check('gx done', len(gm['done']), 3 + 24 + 5)
+check('gx todo draws', sorted(f for f in gm['forms'] if f not in gm['done']),
+      ['draw-%02x' % x for x in range(0x98, 0xA0)])
+check('gx groups', sorted(set(gm['groups'].values())), ['bp', 'cmd', 'draw'])
+shutil.rmtree(gx_root)
+
+nds_root = tree({
+    'src/isa/nds2d/files.cmake': 'list(APPEND XSPE_LISP ${CMAKE_CURRENT_LIST_DIR}/state.lisp '
+                                 '${CMAKE_CURRENT_LIST_DIR}/line.lisp)\n',
+    'src/isa/nds2d/state.lisp':
+        '(defstruct (e2d (:conc-name e2d-)) (regs (make-array 112)))\n'
+        '(defun e2d-dispcnt (e) (reg32 e #x00))\n'
+        '(defun bgcnt (e bg) (reg16 e (+ 8 (* 2 bg))))\n'
+        '(defun e2d-io-write (e w addr v) (if (= addr #x68) (fifo v) nil))\n'
+        '(defun e2d-io-read (e w a) (or (< a 4) (and (>= a 8) (< a #x10)) (and (>= a #x50) (< a #x52))))\n',
+    'src/isa/nds2d/line.lisp':
+        '(defun bg-rot (e bg) (let* ((k (- bg 2))) (reg16 e (+ #x20 (* 16 k)))))\n'
+        '(defun bg-line (e bg mode)\n'
+        '  (cond ((or (< bg 2) (= mode 0)) (bgcnt e bg)) (t (bg-rot e bg))))\n'
+        '(defun compose (e) (dotimes (n 4) (bg-line e n 1)) (reg16 e #x4C))\n',
+})
+nm = scan.measure_isa(scan.Tree(nds_root), 'nds2d', rules.ISAS['nds2d'])
+check('nds2d forms', nm['forms'],
+      ['reg-00', 'reg-08', 'reg-0a', 'reg-0c', 'reg-0e', 'reg-20', 'reg-30', 'reg-4c', 'reg-50', 'reg-68'])
+check('nds2d unread grey', [f for f in nm['forms'] if f not in nm['done']], ['reg-50'])
+shutil.rmtree(nds_root)
+
 # ---- machines: components, a skeleton, a shared area, a function table
 
 
