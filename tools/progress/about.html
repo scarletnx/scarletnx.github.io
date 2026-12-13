@@ -2,8 +2,8 @@
 <!-- body of about.html (tools/progress/pages.py adds head and nav) -->
 <h1>xspe progress: what it counts</h1>
 <p>Measured live from xspe's source tree by <code>tools/gen-progress.py</code> (Python 3 standard library only)
-every time the site builds. Each layer is reported in its own chart and denominator so incompatible metrics never
-distort each other.</p>
+every time the site builds. Every overview and category bar chart is rendered directly in plain HTML (zero CSS,
+zero JavaScript, zero inline SVG, strictly under 16 KB per page) with each layer kept in its own denominator.</p>
 <ul>
 <li><a href="#isas">Chart 1: Guest ISAs</a></li>
 <li><a href="#hosts">Chart 2: Host Targets</a></li>

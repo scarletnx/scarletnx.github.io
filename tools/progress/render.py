@@ -12,13 +12,8 @@ WIDTH = 1000
 STYLE = '''<style>
 .bg{fill:#ffffff}.tx{fill:#1f2328;stroke:#ffffff}.on{fill:#2da44e}.off{fill:#c9d1d9}.gl{stroke:#ffffff}
 .lb{fill:#1f2328;stroke:#ffffff}.nt{fill:#59636e;stroke:none}
-.c-g{fill:#2da44e}.c-b{fill:#0969da}.c-y{fill:#bf8700}.c-o{fill:#bc4c00}.c-off{fill:#d0d7de}.c-sk{fill:#adb5bd}.c-tr{fill:#f6f8fa}
-.br{fill:none;stroke:#d0d7de;stroke-width:1}.sep{stroke:#d8dee4;stroke-width:1}
-.bt{fill:#1f2328;stroke:none}.bm{fill:#59636e;stroke:none}
 @media (prefers-color-scheme:dark){.bg{fill:#0d1117}.tx{fill:#f0f6fc;stroke:#0d1117}.on{fill:#2ea043}
-.off{fill:#656c76}.gl{stroke:#0d1117}.lb{fill:#ffffff;stroke:#0d1117}.nt{fill:#9198a1}
-.c-g{fill:#2ea043}.c-b{fill:#4493f8}.c-y{fill:#d29922}.c-o{fill:#f0883e}.c-off{fill:#484f58}.c-sk{fill:#3b434b}.c-tr{fill:#161b22}
-.br{stroke:#30363d}.sep{stroke:#21262d}.bt{fill:#f0f6fc}.bm{fill:#9198a1}}
+.off{fill:#656c76}.gl{stroke:#0d1117}.lb{fill:#ffffff;stroke:#0d1117}.nt{fill:#9198a1}}
 text{font-family:sans-serif;paint-order:stroke;stroke-linejoin:round}
 </style>'''
 
@@ -302,103 +297,6 @@ def detail_svg(overview, sections, width=DETAIL_WIDTH):
         y += 34
         y = detail_sections(s, p['sections'], y, width) + 8
     return s.done(y, width)
-
-
-def bars_svg(title, subtitle, sections, legend=None, width=960):
-    """Simple, direct horizontal stacked/proportional bar chart (flat SVG, light+dark, no clutter).
-
-    SECTIONS: list of {'title': str, 'note': str (opt), 'rows': [row, ...]}
-    ROW: {'label': str, 'segments': [(count, cls_key, seg_label), ...], 'value': str,
-          'total': int (optional; default sum of segments), 'max_scale': int (optional absolute scale),
-          'title': str (hover tooltip)}
-    LEGEND: list of (cls_key, label) shown flat below the subtitle.
-    """
-    pad = 14
-    label_x = pad
-    bar_x = 220
-    bar_w = 408
-    val_x = bar_x + bar_w + 12
-    val_max_w = width - val_x - pad
-    row_h = 26
-    bar_h = 16
-
-    out = []
-    y = 26
-    out.append('<text x="%d" y="%d" font-size="17" font-weight="bold" class="bt">%s</text>'
-               % (pad, y, esc(title)))
-    y += 18
-    if subtitle:
-        out.append('<text x="%d" y="%d" font-size="12" class="bm">%s</text>'
-                   % (pad, y, esc(subtitle)))
-        y += 16
-    if legend:
-        lx = pad
-        for cls_key, ltext in legend:
-            need = 16 + int(len(ltext) * 6.8) + 16
-            if lx + need > width - pad and lx > pad:
-                y += 18
-                lx = pad
-            out.append('<rect x="%d" y="%d" width="11" height="11" class="c-%s"/>' % (lx, y - 9, cls_key))
-            out.append('<text x="%d" y="%d" font-size="11" class="bt">%s</text>' % (lx + 15, y, esc(ltext)))
-            lx += need
-        y += 22
-    else:
-        y += 8
-
-    for si, sec in enumerate(sections):
-        if si > 0:
-            out.append('<line x1="%d" y1="%d" x2="%d" y2="%d" class="sep"/>' % (pad, y, width - pad, y))
-            y += 14
-        if sec.get('title'):
-            out.append('<text x="%d" y="%d" font-size="13" font-weight="bold" class="bt">%s</text>'
-                       % (pad, y + 4, esc(sec['title'])))
-            if sec.get('right'):
-                out.append('<text x="%d" y="%d" font-size="12" class="bm" text-anchor="end">%s</text>'
-                           % (width - pad, y + 4, esc(sec['right'])))
-            y += 18
-        if sec.get('note'):
-            out.append('<text x="%d" y="%d" font-size="11" class="bm">%s</text>'
-                       % (pad, y + 1, esc(sec['note'])))
-            y += 14
-        for row in sec.get('rows', ()):
-            segs = row.get('segments', ())
-            tot = row.get('total')
-            if tot is None:
-                tot = sum(c for c, _, _ in segs)
-            scale = row.get('max_scale') or tot or 1
-            tip = row.get('title') or ('%s: %s' % (row['label'], row.get('value', '')))
-            out.append('<g><title>%s</title>' % esc(tip))
-            lbl = _fit(row['label'], bar_x - label_x - 10, 12)
-            out.append('<text x="%d" y="%d" font-size="12" class="bt">%s</text>'
-                       % (label_x, y + 13, esc(lbl)))
-            # background track
-            out.append('<rect x="%d" y="%d" width="%d" height="%d" class="c-tr"/>' % (bar_x, y + 1, bar_w, bar_h))
-            cx = float(bar_x)
-            for cnt, cls_key, _ in segs:
-                if cnt <= 0:
-                    continue
-                sw = bar_w * (cnt / float(scale))
-                # Ensure a nonzero count stays visible (min 2 px) without overflowing bar_w
-                if sw < 2.0:
-                    sw = 2.0
-                if cx + sw > bar_x + bar_w:
-                    sw = max(0.0, bar_x + bar_w - cx)
-                if sw > 0.1:
-                    out.append('<rect x="%.2f" y="%d" width="%.2f" height="%d" class="c-%s"/>'
-                               % (cx, y + 1, sw, bar_h, cls_key))
-                    cx += sw
-            out.append('<rect x="%d" y="%d" width="%d" height="%d" class="br"/>' % (bar_x, y + 1, bar_w, bar_h))
-            vtxt = _fit(row.get('value', ''), val_max_w, 12)
-            out.append('<text x="%d" y="%d" font-size="12" class="bt">%s</text>'
-                       % (val_x, y + 13, esc(vtxt)))
-            out.append('</g>')
-            y += row_h
-        y += 6
-
-    height = y + 8
-    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d">\n%s\n'
-            '<rect width="%d" height="%d" class="bg"/>\n%s\n</svg>\n'
-            % (width, height, width, height, STYLE, width, height, '\n'.join(out)))
 
 
 def badge(label, value, percent):
