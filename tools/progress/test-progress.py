@@ -578,8 +578,12 @@ check('mame ready drivers positive', mdata['status_drivers']['ready'] > 0, True)
 mpages = pages.mame_pages({'mame': mdata}, 'abc1234 2026-12-13', True)
 check('mame pages all < 16KB', all(len(v.encode('utf-8')) < 16 * 1024 for v in mpages.values()), True)
 check('mame index has 43616', str(mdata['totals']['sets'][1]) in mpages['mame.html'], True)
-check('mame pure-html bars, no img', 'bgcolor="#2da44e"' in mpages['mame.html'] and '<img ' not in mpages['mame.html'], True)
-check('html_bar exact width', 'width="240"' in pages.html_bar([(3, 'g', 'a'), (1, 'off', 'b')]), True)
+check('mame pure-html squares, no img', 'bgcolor="#2da44e"' in mpages['mame.html'] and '<img ' not in mpages['mame.html'], True)
+hchart = pages.html_history_chart([
+    {'date': '2026-01-01', 'commit': 'aaa', 'isas': [5, 10], 'components': [2, 10], 'functions': [1, 10]},
+    {'date': '2026-01-02', 'commit': 'bbb', 'isas': [9, 10], 'components': [4, 10], 'functions': [3, 10]},
+])
+check('html_history_chart pure html squares', 'bgcolor="#2da44e"' in hchart and '<img ' not in hchart, True)
 # ---- per-ISA detail pages for incomplete ISAs
 id_pages = pages.isa_detail_pages({
     'isas': {

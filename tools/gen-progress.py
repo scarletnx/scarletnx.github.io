@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """xspe's progress tracker: measured live from an xspe checkout, rendered directly as plain
-paginated HTML (pure-HTML stacked bars, no JS, no CSS, no inline SVG, strictly < 16 KB per page)
-plus the optional detail cell map (detail.svg / detail.png), history line chart, and README badges.
+paginated HTML (top summary + pure-HTML history chart + squares-only body grids, no JS, no CSS,
+no inline SVG, no chart images, strictly < 16 KB per page) plus the optional detail cell map
+(detail.svg / detail.png), history.svg / history.png, and README badges.
 
     tools/gen-progress.py XSPE OUT [--history FILE] [--ref main] [--scratch DIR]
 
@@ -98,23 +99,9 @@ def main(argv=None):
           render.badge('MAME ready', '%.1f%% (%d/%d)' % (render.pct(mr_d, mr_t), mr_d, mr_t),
                        render.pct(mr_d, mr_t)))
 
-    # Pure plain paginated HTML pages (every single page strictly < 16 KB, charts inline in HTML)
-    comp = {c['key']: c['label'] for c in rules.COMPONENTS}
-    write(os.path.join(a.out, 'index.html'), pages.index(data, stamp, have_png, note))
-    for fname, text in pages.isas_pages(data, stamp, have_png).items():
-        write(os.path.join(a.out, fname), text)
-    for rel, text in pages.isa_detail_pages(data, stamp).items():
-        write(os.path.join(a.out, rel), text)
-    write(os.path.join(a.out, 'hosts.html'), pages.hosts_page(data, stamp, have_png))
-    for fname, text in pages.machines_pages(data, stamp, comp, have_png).items():
-        write(os.path.join(a.out, fname), text)
-    for fname, text in pages.devices_pages(data, stamp, have_png).items():
-        write(os.path.join(a.out, fname), text)
-    for rel, text in pages.mame_pages(data, stamp, have_png).items():
-        write(os.path.join(a.out, rel), text)
-    write(os.path.join(a.out, 'about.html'), pages.about())
-
+    # Compute daily history first so index.html can render the pure-HTML history chart in its top summary
     status = 0
+    points = None
     try:
         if not a.history:
             raise RuntimeError('no --history file given')
@@ -129,6 +116,22 @@ def main(argv=None):
         if a.history:
             print('gen-progress: the history is not made: %s' % e, file=sys.stderr)
             status = 3
+
+    # Pure plain paginated HTML pages (every single page strictly < 16 KB, squares-only, zero chart <img>)
+    comp = {c['key']: c['label'] for c in rules.COMPONENTS}
+    write(os.path.join(a.out, 'index.html'), pages.index(data, stamp, have_png, note, points=points))
+    for fname, text in pages.isas_pages(data, stamp, have_png).items():
+        write(os.path.join(a.out, fname), text)
+    for rel, text in pages.isa_detail_pages(data, stamp).items():
+        write(os.path.join(a.out, rel), text)
+    write(os.path.join(a.out, 'hosts.html'), pages.hosts_page(data, stamp, have_png))
+    for fname, text in pages.machines_pages(data, stamp, comp, have_png).items():
+        write(os.path.join(a.out, fname), text)
+    for fname, text in pages.devices_pages(data, stamp, have_png).items():
+        write(os.path.join(a.out, fname), text)
+    for rel, text in pages.mame_pages(data, stamp, have_png).items():
+        write(os.path.join(a.out, rel), text)
+    write(os.path.join(a.out, 'about.html'), pages.about())
     return status
 
 

@@ -109,11 +109,11 @@ python3 tools/gen-xspe-hooks.py ~/xspe _site/manual/xspe-hooks
 xspe is across every architectural layer, measured live from an xspe tree by `tools/gen-progress.py` and its modules
 in `tools/progress/` (Python 3 stdlib only):
 
-- **Pure static HTML (`< 16 KB` per page, no CSS, no JS, no inline `<svg>`, no bar-chart images):** the overview
-  (`index.html`) and all category pages (`isas.html`, `hosts.html`, `machines.html`, `devices.html`, `mame.html`)
-  render horizontal stacked progress bars and proportional square-cell overview grids directly in plain HTML using
-  classic `bgcolor` table cells (`1 sq = 1,000` forms/functions/sets; `1 sq = 1` host/machine/device), with automatic
-  pagination so every generated page stays under `tools/check-site.py`'s 16 KB cap.
+- **Pure static HTML (`< 16 KB` per page, no CSS, no JS, no inline `<svg>`, no chart `<img>`):** `index.html` opens
+  with a compact top summary (quick-scan rollup table + pure-HTML daily history square chart), followed by the body
+  using consistent 1:1 square-cell grids (scaled to `1 sq = 1k` only for multi-thousand HLE and MAME catalogs) across
+  every page (`index.html`, `isas.html`, `hosts.html`, `machines.html`, `devices.html`, `mame.html`, `isa/*.html`,
+  `history.html`), with automatic pagination so every generated page stays under `tools/check-site.py`'s 16 KB cap.
 - **Self-maintaining auto-discovery:**
   - *Guest ISAs (`scan.py`, `rules.py`):* uses explicit rules for external tables (Sail, SDM, binutils, Mesa) and
     automatically discovers any new ISA in `src/isa/` via `DEF*ENC`, self-defining `DEF*` macros (with `-refused` /
