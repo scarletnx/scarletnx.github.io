@@ -246,87 +246,226 @@ def export_json_data(data, stamp):
     return out
 
 
-# ---- Treemap panels (progress.svg, detail.svg, mame.svg) ----
+# ---- Treemap panels (progress.svg, isas.svg, hosts.svg, machines.svg, devices.svg, mame.svg, detail.svg) ----
 
-def panels(data):
-    """overview treemap panels for progress.svg (and top of detail.svg)"""
-    comp_labels = {c['key']: c['label'] for c in rules.COMPONENTS}
-    isa_tiles = {'large': [], 'medium': [], 'small': []}
+def _isa_role_sections(data):
+    """group ISAs by architectural role instead of arbitrary size buckets"""
+    buckets = {'cpu': [], 'gpu': [], 'api': [], 'dsp_vm': []}
     for n, v in sorted(data['isas'].items()):
+        if not v['total']:
+            continue
         title = '%s (%s): %d/%d forms with semantics (%.1f%%)' % (n, v['kind'], v['done'], v['total'],
                                                                  render.pct(v['done'], v['total']))
         if v['note']:
             title += '\n' + v['note']
         tile = {'label': n, 'done': v['done'], 'total': v['total'], 'title': title, 'note': v['note'],
                 'todo': v['todo']}
-        isa_tiles['large' if v['total'] >= LARGE else 'medium' if v['total'] >= MEDIUM else 'small'].append(tile)
+        k = v['kind']
+        if k == 'cpu':
+            buckets['cpu'].append(tile)
+        elif k == 'gpu':
+            buckets['gpu'].append(tile)
+        elif k == 'api':
+            buckets['api'].append(tile)
+        else:
+            buckets['dsp_vm'].append(tile)
+    secs = []
+    if buckets['cpu']:
+        secs.append({'title': 'CPUs', 'tiles': buckets['cpu'], 'half': True, 'what': 'ISA'})
+    if buckets['gpu']:
+        secs.append({'title': 'GPUs & Shaders', 'tiles': buckets['gpu'], 'half': True, 'what': 'ISA'})
+    if buckets['api']:
+        secs.append({'title': 'Graphics & Compute APIs', 'tiles': buckets['api'], 'half': True, 'height': 170, 'what': 'ISA'})
+    if buckets['dsp_vm']:
+        secs.append({'title': 'DSPs, VMs & Bytecodes', 'tiles': buckets['dsp_vm'], 'half': True, 'height': 170, 'what': 'ISA'})
+    return secs
 
+
+def isas_panels(data):
+    """dedicated Guest ISAs treemap panels for isas.svg"""
+    return [{
+        'title': 'Guest ISAs',
+        'legend': [('on', 'With semantics'), ('off', 'Remaining')],
+        'sections': _isa_role_sections(data),
+    }]
+
+
+def hosts_panels(data, compact=False):
+    """Host Targets treemap panels (compact 4-tile summary for progress.svg; per-target tiles for hosts.svg)"""
     h = data['hosts']
-    host_tiles = [
-        {'label': 'Native rec', 'done': h['totals']['rec'][0], 'total': h['totals']['rec'][1],
-         'title': 'Native recompiler backends: %d/%d active' % tuple(h['totals']['rec'])},
-        {'label': 'isel CPU', 'done': h['totals']['isel_cpu'][0], 'total': h['totals']['isel_cpu'][1],
-         'title': 'CPU isel SAT backends: %d/%d' % tuple(h['totals']['isel_cpu'])},
-        {'label': 'Host OS', 'done': h['totals']['os'][0], 'total': h['totals']['os'][1],
-         'title': 'Host OS platforms (resolute): %d/%d' % tuple(h['totals']['os'])},
-        {'label': 'GPU present', 'done': h['totals']['present'][0], 'total': h['totals']['present'][1],
-         'title': 'Host GPU presenters: %d/%d active' % tuple(h['totals']['present'])},
-    ]
+    if compact:
+        host_tiles = [
+            {'label': 'Native rec', 'done': h['totals']['rec'][0], 'total': h['totals']['rec'][1],
+             'title': 'Native recompiler backends: %d/%d active' % tuple(h['totals']['rec'])},
+            {'label': 'isel CPU', 'done': h['totals']['isel_cpu'][0], 'total': h['totals']['isel_cpu'][1],
+             'title': 'CPU isel SAT backends: %d/%d' % tuple(h['totals']['isel_cpu'])},
+            {'label': 'Host OS', 'done': h['totals']['os'][0], 'total': h['totals']['os'][1],
+             'title': 'Host OS platforms (resolute): %d/%d' % tuple(h['totals']['os'])},
+            {'label': 'GPU present', 'done': h['totals']['present'][0], 'total': h['totals']['present'][1],
+             'title': 'Host GPU presenters: %d/%d active' % tuple(h['totals']['present'])},
+        ]
+        return [{
+            'title': 'Host Targets',
+            'legend': [('on', 'Active / SAT / Full'), ('off', 'Inactive / isel only')],
+            'sections': [{'title': 'Host layers', 'tiles': host_tiles, 'layout': 'grid', 'tile': (248, 34),
+                          'note': 'src/rec/, src/isel/, tools/ctil/resolute/ and src/present/'}],
+        }]
 
-    comp_tiles = []
-    for n, v in sorted(data['machines'].items()):
+    rec_tiles = []
+    for x in sorted(h['rec'], key=lambda r: (-len(r['guests']), r['id'])):
+        d = 1 if x['tier'] == 'full' else 0
+        rd = 1 if x['tier'] == 'active' else 0
+        rec_tiles.append({'label': x['id'], 'done': d, 'ready': rd, 'total': 1,
+                          'title': 'rec %s: %s (%d guests)' % (x['id'], x['tier'], len(x['guests']))})
+    isel_tiles = []
+    for x in h['isel']['cpu']:
+        d = 1 if (x['sat_host'] and x['vec']) else 0
+        rd = 1 if (x['sat_host'] and not x['vec']) else 0
+        st = 1 if not x['sat_host'] else 0
+        isel_tiles.append({'label': x['id'], 'done': d, 'ready': rd, 'stub': st, 'total': 1,
+                           'title': 'isel %s: %s%s' % (x['id'], 'SAT' if x['sat_host'] else 'scalar',
+                                                       '+vec' if x['vec'] else '')})
+    os_tiles = [{'label': x['id'], 'done': 1, 'total': 1,
+                 'title': 'resolute/%s: %d files' % (x['id'], x['files'])}
+                for x in h['resolute']['os']]
+    pres_tiles = []
+    for x in h['present']:
+        d = 1 if x['tier'] == 'full' else 0
+        rd = 1 if x['tier'] == 'presenter' else 0
+        st = 1 if x['tier'] == 'bringup' else 0
+        pres_tiles.append({'label': x['id'], 'done': d, 'ready': rd, 'stub': st, 'total': 1,
+                           'title': 'XSPE_GPU=%s: %s (%s)' % (x['id'], x['tier'], 'raw' if x['raw'] else 'API')})
+    return [{
+        'title': 'Host Targets',
+        'legend': [('on', 'Full / SAT+vec / OS'), ('rd', 'Active / Presenter / SAT'),
+                   ('st', 'Scalar / Bring-up'), ('off', 'isel only')],
+        'sections': [
+            {'title': 'Native Recompilers (src/rec/)', 'tiles': rec_tiles, 'layout': 'grid', 'tile': (124, 30)},
+            {'title': 'CPU isel Hosts (src/isel/)', 'tiles': isel_tiles, 'layout': 'grid', 'tile': (111, 30)},
+            {'title': 'Host OS Platforms (tools/ctil/resolute/)', 'tiles': os_tiles, 'layout': 'grid', 'tile': (124, 30)},
+            {'title': 'Host GPU Presenters (src/present/)', 'tiles': pres_tiles, 'layout': 'grid', 'tile': (111, 30)},
+        ],
+    }]
+
+
+def _system_category_sections(data):
+    """group Core Systems by category instead of one flat alphabetical grid"""
+    comp_labels = {c['key']: c['label'] for c in rules.COMPONENTS}
+    tier_order = {k: i for i, (k, _) in enumerate(machines.MATURITY_TIERS)}
+    by_cat = {k: [] for k, _ in machines.SYSTEM_CATEGORIES}
+    for n, v in sorted(data['machines'].items(), key=lambda kv: (tier_order.get(kv[1]['tier'], 9), kv[0])):
         have = [comp_labels[k] for k, ok in v['components'].items() if ok]
         lack = [comp_labels[k] for k, ok in v['components'].items() if not ok]
         title = '%s (%s): %d/%d components' % (n, v.get('tier', ''), len(have), len(v['components']))
-        comp_tiles.append({'label': n, 'done': len(have), 'total': len(v['components']), 'title': title,
-                           'todo': lack, 'note': 'a skeleton' if v['skeleton'] else ''})
+        cat = v.get('category', 'other')
+        if cat not in by_cat:
+            cat = 'other'
+        by_cat[cat].append({'label': n, 'done': len(have), 'total': len(v['components']), 'title': title,
+                            'todo': lack, 'note': 'a skeleton' if v['skeleton'] else ''})
+    secs = []
+    first = True
+    for k, lbl in machines.SYSTEM_CATEGORIES:
+        if not by_cat[k]:
+            continue
+        sec = {'title': lbl, 'tiles': by_cat[k], 'layout': 'grid', 'tile': (111, 30), 'what': 'machine'}
+        if first:
+            sec['note'] = 'one cell each: ' + ', '.join(c['label'] for c in rules.COMPONENTS)
+            first = False
+        secs.append(sec)
+    return secs
 
-    dev_tiles = []
-    for k in data['devices']['categories']:
-        items = data['devices']['by_category'].get(k, [])
-        wired = sum(1 for x in items if x['used_by'])
-        dev_tiles.append({'label': '%s/' % k, 'done': wired, 'total': len(items),
-                          'title': 'src/dev/%s/: %d/%d wired' % (k, wired, len(items))})
 
+def _hle_panels(data):
+    """OS HLE (Active) + Deferred WebKit panels with real 3-colour swatch legends"""
     fn_tiles = []
     for system, tables in sorted(data['functions'].items()):
         by = data['shared'].get(system, {}).get('shared_by')
         for t in tables:
             label = '%s %s%s' % (system, t['name'], ' (%s)' % ', '.join(by) if by else '')
+            st = t.get('stub', 0)
             title = '%s: %d impl, %d stub / %d (%.1f%%)\ntable: %s' % (
-                label, t['done'], t.get('stub', 0), t['total'], render.pct(t['done'], t['total']), t['source'])
-            fn_tiles.append({'label': label, 'done': t['done'], 'total': t['total'], 'title': title,
+                label, t['done'], st, t['total'], render.pct(t['done'], t['total']), t['source'])
+            fn_tiles.append({'label': label, 'done': t['done'], 'stub': st, 'total': t['total'], 'title': title,
                              'todo': t['todo'], 'note': ''})
-
-    out = [
-        {'title': 'ISAs', 'sections': [
-            {'title': 'Large ISAs', 'tiles': isa_tiles['large'], 'half': True, 'what': 'ISA'},
-            {'title': 'Medium ISAs', 'tiles': isa_tiles['medium'], 'half': True, 'what': 'ISA'},
-            {'title': 'Small ISAs', 'tiles': isa_tiles['small'], 'what': 'ISA', 'height': 150}]},
-        {'title': 'Host Targets', 'sections': [
-            {'title': 'Host layers', 'tiles': host_tiles, 'layout': 'grid', 'tile': (248, 34),
-             'note': 'src/rec/, src/isel/, tools/ctil/resolute/ and src/present/'}]},
-        {'title': 'Core Systems (Components)', 'sections': [
-            {'title': 'Hardware components', 'tiles': comp_tiles, 'layout': 'grid', 'tile': (111, 30), 'what': 'machine',
-             'note': 'one cell each: ' + ', '.join(c['label'] for c in rules.COMPONENTS)}]},
-        {'title': 'Shared Devices (src/dev/)', 'sections': [
-            {'title': 'Wired peripheral chips by category', 'tiles': dev_tiles, 'layout': 'grid', 'tile': (165, 32)}]},
-        {'title': 'OS HLE Functions (Active)', 'sections': [
-            {'title': 'Committed game-facing OS tables', 'tiles': fn_tiles, 'what': 'table', 'height': 260}]},
-    ]
+    out = [{
+        'title': 'OS HLE Functions (Active)',
+        'legend': [('on', 'Real handler'), ('st', 'Stub / unverified'), ('off', 'Missing')],
+        'sections': [{'title': 'Committed game-facing OS tables', 'tiles': fn_tiles, 'what': 'table', 'height': 260}],
+    }]
     def_hle = data.get('deferred_hle') or {'total': 0, 'libs': []}
     if def_hle['total']:
         wk_tiles = [{'label': lib, 'done': 0, 'total': cnt,
                      'title': '%s (%s): 0/%d deferred (not targeted now)' % (lib, sysn, cnt)}
                     for sysn, lib, cnt in def_hle['libs']]
-        out.append({'title': 'Deferred: WebKit / Browser Engine', 'sections': [
-            {'title': 'Browser runtime libraries (excluded from active OS HLE)', 'tiles': wk_tiles, 'height': 140}]})
+        out.append({
+            'title': 'Deferred: WebKit / Browser Engine',
+            'legend': [('off', 'Deferred (excluded from active OS HLE)')],
+            'sections': [{'title': 'Browser runtime libraries', 'tiles': wk_tiles, 'height': 140}],
+        })
     return out
+
+
+def machines_panels(data):
+    """dedicated Core Systems & OS HLE treemap panels for machines.svg"""
+    return [{
+        'title': 'Core Systems (Components)',
+        'legend': [('on', 'Present component'), ('off', 'Absent')],
+        'sections': _system_category_sections(data),
+    }] + _hle_panels(data)
+
+
+def devices_panels(data, compact=False):
+    """Shared Devices treemap panels (compact category grid for progress.svg; per-chip tiles for devices.svg)"""
+    dv = data['devices']
+    if compact:
+        dev_tiles = []
+        for k in dv['categories']:
+            items = dv['by_category'].get(k, [])
+            wired = sum(1 for x in items if x['used_by'])
+            dev_tiles.append({'label': '%s/' % k, 'done': wired, 'ready': len(items) - wired, 'total': len(items),
+                              'title': 'src/dev/%s/: %d wired, %d standalone' % (k, wired, len(items) - wired)})
+        return [{
+            'title': 'Shared Devices (src/dev/)',
+            'legend': [('on', 'Wired in src/sys'), ('rd', 'Standalone')],
+            'sections': [{'title': 'Peripheral chips by category', 'tiles': dev_tiles, 'layout': 'grid', 'tile': (165, 32)}],
+        }]
+
+    secs = []
+    for k in dv['categories']:
+        items = dv['by_category'].get(k, [])
+        if not items:
+            continue
+        tiles = []
+        for item in items:
+            wired = bool(item['used_by'])
+            tiles.append({'label': item['id'], 'done': 1 if wired else 0, 'ready': 0 if wired else 1, 'total': 1,
+                          'title': '%s (%s/): %s' % (item['id'], k,
+                                                     ', '.join(item['used_by']) if wired else 'standalone')})
+        secs.append({'title': '%s (%s/)' % (devices.category_label(k), k),
+                     'tiles': tiles, 'layout': 'grid', 'tile': (111, 28)})
+    return [{
+        'title': 'Shared Devices (src/dev/)',
+        'legend': [('on', 'Wired in src/sys'), ('rd', 'Standalone')],
+        'sections': secs,
+    }]
+
+
+def panels(data):
+    """overview treemap panels for progress.svg (and top of detail.svg)"""
+    return (
+        isas_panels(data)
+        + hosts_panels(data, compact=True)
+        + [{'title': 'Core Systems (Components)',
+            'legend': [('on', 'Present component'), ('off', 'Absent')],
+            'sections': _system_category_sections(data)}]
+        + devices_panels(data, compact=True)
+        + _hle_panels(data)
+    )
 
 
 def mame_panels(data):
     """MAME Oracle treemap panels for mame.svg: all 43,616 machine sets (1 square per set) and all
-    3,418 driver families (1 square per driver), green = active in xspe, blue = ready, grey = remaining."""
+    3,418 driver families (1 square per driver) with a real SVG colour-swatch legend."""
     md = data['mame']
     by_cat = md['by_category']
     set_tiles = []
@@ -352,13 +491,12 @@ def mame_panels(data):
             'title': '%s: %d active, %d ready, %d missing, %d skeleton / %d drivers'
                      % (clabel, sd['active'], sd['ready'], sd['missing'], sd['skeleton'], r['drivers']),
         })
+    legend = [('on', 'Active in xspe'), ('rd', 'Ready (CPUs + tracked chips in xspe)'), ('off', 'Remaining')]
     return [
-        {'title': 'MAME Oracle: Machine Sets (1 cell = 1 set)', 'sections': [
-            {'title': 'All machine sets by category (green = active in xspe, blue = ready, grey = remaining)',
-             'tiles': set_tiles, 'height': 700}]},
-        {'title': 'MAME Oracle: Driver Families (1 cell = 1 driver)', 'sections': [
-            {'title': 'All driver families by category (green = active in xspe, blue = ready, grey = remaining)',
-             'tiles': drv_tiles, 'height': 260}]},
+        {'title': 'MAME Oracle: Machine Sets (1 cell = 1 set)', 'legend': legend, 'sections': [
+            {'title': 'All machine sets by category', 'tiles': set_tiles, 'height': 700}]},
+        {'title': 'MAME Oracle: Driver Families (1 cell = 1 driver)', 'legend': legend, 'sections': [
+            {'title': 'All driver families by category', 'tiles': drv_tiles, 'height': 260}]},
     ]
 
 

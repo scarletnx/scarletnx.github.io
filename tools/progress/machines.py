@@ -136,7 +136,7 @@ def _infer_category(name, mc_text, guests):
                                     'segas16', 'williams', 'dkong', 'taitof2', 'toaplan1', 'cave'):
         return 'arcade'
     if short in ('android', 'arm64', 'ios', 'win32', 'adsp', 'cdsp', 'cbc', 'flash', 'jvm', 'subleq') or \
-            name.startswith('android/') or any(w in hdr for w in ('virtual machine', 'bytecode', 'snapdragon', 'el0 hle', 'pe32+')):
+            name.startswith('android/') or any(w in hdr for w in ('virtual machine', 'bytecode', 'snapdragon', 'el0 hle')):
         return 'os_vm'
     if any(w in hdr for w in ('home computer', 'personal computer', 'microcomputer', 'workstation', 'quadra',
                               'amiga', 'atari st', 'commodore 64', 'generic pc', 'fm towns', 'spectrum',

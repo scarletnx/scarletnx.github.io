@@ -27,19 +27,25 @@ out="$tmp/out"
 python3 tools/gen-progress.py "$x" "$out" --history "$tmp/history.json" >"$tmp/log" 2>&1 ||
     { cat "$tmp/log"; fail "gen-progress: status $?"; }
 for f in index.html isas.html hosts.html machines.html devices.html mame.html history.html about.html \
-         progress.svg detail.svg mame.svg history.svg \
+         progress.svg isas.svg hosts.svg machines.svg devices.svg mame.svg detail.svg history.svg \
          badge-isas.svg badge-machines.svg badge-functions.svg badge-mame.svg progress.json history.json; do
     [ -f "$out/$f" ] || fail "no $f"
 done
 if command -v rsvg-convert >/dev/null; then
-    [ -f "$out/progress.png" ] && [ -f "$out/detail.png" ] && [ -f "$out/mame.png" ] && [ -f "$out/history.png" ] ||
-        fail "rsvg-convert is here, but missing PNG"
+    for p in progress isas hosts machines devices mame detail history; do
+        [ -f "$out/$p.png" ] || fail "rsvg-convert is here, but missing $p.png"
+    done
 else
     grep -q 'No PNG this time' "$out/index.html" || fail "no PNG and the page doesn't say so"
 fi
 grep -q 'progress.svg' "$out/index.html" || fail "index.html: missing progress.svg link"
+grep -q 'isas.svg' "$out/isas.html" || fail "isas.html: missing isas.svg link"
+grep -q 'hosts.svg' "$out/hosts.html" || fail "hosts.html: missing hosts.svg link"
+grep -q 'machines.svg' "$out/machines.html" || fail "machines.html: missing machines.svg link"
+grep -q 'devices.svg' "$out/devices.html" || fail "devices.html: missing devices.svg link"
 grep -q 'mame.svg' "$out/mame.html" || fail "mame.html: missing mame.svg link"
 grep -q 'history.svg' "$out/history.html" || fail "history.html: missing history.svg link"
+grep -q 'green =' "$out/mame.svg" "$out/mame.html" && fail "mame should use colour-swatch legend, not text describing colours"
 grep -q 'bgcolor=' "$out/index.html" "$out/mame.html" "$out/history.html" && fail "unexpected HTML bgcolor checkerboard"
 grep -q '<tr><td>rv64<td>cpu<td>2<td>2<td>100.00%<td>2' "$out/isas.html" || fail "isas.html: rv64 is not 2/2 in 2 groups"
 grep -q 'history 2026-01-02' "$tmp/log" || fail "the history measured no 2026-01-02"

@@ -250,7 +250,9 @@ def isas_pages(data, stamp, have_png=True):
              'forms (<code>rule</code> = table rule, <code>auto</code> = AST auto-discovered). Click any incomplete '
              'ISA to see its groups and remaining instructions; all groups are tiles in the '
              '<a href="detail.png">detail map</a>.</p>\n'
-             % (nav(), esc(stamp), len(data['isas'])))
+             '<p>%s</p>\n'
+             % (nav(), esc(stamp), len(data['isas']),
+                picture('isas', have_png, 'Guest ISAs treemap by role: CPUs, GPUs, APIs, DSPs and VMs', 1000)))
     table_hdr = ('<table border="1" cellpadding="2">\n'
                  '<tr><th>ISA<th>kind<th>done<th>total<th>%%<th>groups<th>src</tr>\n')
     chunks = _chunk_rows(rows, len(intro.encode('utf-8')) + 1100)
@@ -298,6 +300,7 @@ def hosts_page(data, stamp, have_png=True):
         '<p>Auto-discovered from <code>src/rec/</code>, <code>src/isel/</code>, '
         '<code>tools/ctil/resolute/</code>, <code>src/hostisa/</code> and <code>src/present/</code> at '
         '<code>%s</code>.</p>\n'
+        '<p>%s</p>\n'
         '<h2>Native recompiler backends (<code>src/rec/</code>)</h2>\n'
         '<table border="1" cellpadding="2">\n<tr><th>host<th>tier<th>modules<th>guest pairs</tr>\n%s\n</table>\n'
         '<h2>Instruction selection host tiles (<code>src/isel/</code>)</h2>\n'
@@ -308,7 +311,9 @@ def hosts_page(data, stamp, have_png=True):
         '<p><b>Runtime adapters:</b> %s.</p>\n'
         '<h2>Host GPU presenters (<code>src/present/</code>)</h2>\n'
         '<table border="1" cellpadding="2">\n<tr><th>XSPE_GPU<th>tier<th>mode<th>compute raster</tr>\n%s\n</table>'
-        % (nav(), esc(stamp), '\n'.join(rec_rows), '\n'.join(isel_rows), gpu_isel, grv_list,
+        % (nav(), esc(stamp),
+           picture('hosts', have_png, 'Host targets map: native recompilers, CPU isel, host OS and GPU presenters', 1000),
+           '\n'.join(rec_rows), '\n'.join(isel_rows), gpu_isel, grv_list,
            '\n'.join(os_rows), adapters, '\n'.join(pres_rows))
     )
     return page('xspe progress: host targets', body)
@@ -376,9 +381,12 @@ def machines_pages(data, stamp, comp_labels, have_png=True):
         '<h1>xspe progress: machines</h1>\n%s\n'
         '<p>At <code>%s</code>. Supports 1-level (<code>src/sys/&lt;board&gt;/</code>) and 2-level '
         '(<code>src/sys/&lt;family&gt;/&lt;board&gt;/</code>) layouts. Components: %s '
-        '(<a href="about.html#components">how each is told</a>).</p>\n%s'
+        '(<a href="about.html#components">how each is told</a>).</p>\n'
+        '<p>%s</p>\n%s'
         '<h2 id="components">Core systems (%d machines)</h2>\n'
-        % (nav(), esc(stamp), legend_comp, hle_block, len(data['machines']))
+        % (nav(), esc(stamp), legend_comp,
+           picture('machines', have_png, 'Core systems by category, active OS HLE and deferred WebKit', 1000),
+           hle_block, len(data['machines']))
     )
     tbl_hdr = ('<table border="1" cellpadding="2">\n'
                '<tr><th>machine<th>category<th>maturity<th>rec hosts<th>components<th>done</tr>\n')
@@ -413,7 +421,9 @@ def devices_pages(data, stamp, have_png=True):
     intro = ('<h1>xspe progress: shared devices</h1>\n%s\n'
              '<p>%d reusable chips across %d categories under <code>src/dev/</code> at <code>%s</code> '
              '(1-level and 2-level layouts).</p>\n'
-             % (nav(), dv['total'], len(dv['categories']), esc(stamp)))
+             '<p>%s</p>\n'
+             % (nav(), dv['total'], len(dv['categories']), esc(stamp),
+                picture('devices', have_png, 'Shared devices map grouped by category', 1000)))
     tbl_hdr = '<table border="1" cellpadding="2">\n<tr><th>chip<th>cat<th>files<th>tests<th>wired in<th>description</tr>\n'
     chunks = _chunk_rows(rows, len(intro.encode('utf-8')) + 1100)
     out = {}
@@ -498,9 +508,7 @@ def mame_pages(data, stamp, have_png=True):
     body = (
         '<h1>xspe progress: MAME oracle</h1>\n%s\n'
         '<p><b>%d driver families</b> covering <b>%d machine sets</b> (%d parents + %d clones) from '
-        '<code>%s</code>, cross-linked live against <code>xspe</code> at <code>%s</code>. '
-        'Green = active in <code>xspe</code>, blue = ready (CPUs + tracked chips in <code>xspe</code>), '
-        'grey = remaining.</p>\n'
+        '<code>%s</code>, cross-linked live against <code>xspe</code> at <code>%s</code>.</p>\n'
         '<p>%s</p>\n'
         '<h2>By category</h2>\n'
         '<table border="1" cellpadding="2">\n'
