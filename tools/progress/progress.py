@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""xspe's progress map (about.html): measures an xspe tree into plain data (measure) and renders
-clear, separated flat SVG charts (overview, Guest ISAs, Host Targets, Core Systems & OS, Shared
-Devices, Full MAME Oracle Coverage) plus the optional detail cell map. Python 3 stdlib only."""
+"""xspe's progress map (about.html): measures an xspe tree into plain data (measure) — Guest ISAs,
+4-layer Host Targets, 1/2-level Core Systems & OS layers, 3-state OS HLE (with deferred WebKit
+separated), Shared Devices, unverified test coverage, and Full MAME Oracle Coverage — and emits
+pure-HTML stacked bar pages (pages.py) plus the optional detail cell map and badges. Stdlib only."""
 
 import os
 import subprocess
