@@ -591,6 +591,17 @@ id_pages = pages.isa_detail_pages({
 check('isa detail only incomplete', list(id_pages.keys()), ['isa/partisa.html'])
 check('isa detail lists todo & groups', '<code>op_b</code>' in id_pages['isa/partisa.html']
       and 'alu' in id_pages['isa/partisa.html'] and len(id_pages['isa/partisa.html'].encode('utf-8')) < 16 * 1024, True)
+big_pages = pages.isa_detail_pages({
+    'isas': {
+        'bigapi': {
+            'kind': 'api', 'done': 10, 'total': 360, 'note': '',
+            'todo': ['IFace%d::Method%d' % (i // 3, i) for i in range(350)],
+            'groups': {'ID3D12InterfaceLongName%03d' % i: [0, 3] for i in range(120)},
+        }
+    }
+}, 'abc1234 2026-12-13')
+check('isa detail paginates 120+ groups < 16KB',
+      len(big_pages) >= 3 and all(len(v.encode('utf-8')) < 16 * 1024 for v in big_pages.values()), True)
 check('deferred webkit filter', (progress_mod.is_deferred_hle_group('libSceNKWebKit'),
                                  progress_mod.is_deferred_hle_group('libSceJsc'),
                                  progress_mod.is_deferred_hle_group('libSceWebBrowserDialog')),

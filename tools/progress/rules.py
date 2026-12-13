@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The progress map's rule table: where each ISA's forms and their semantics are (about.html).
+"""The progress map's rule overrides and OS HLE tables (about.html).
 
-One entry per directory of src/isa. A pick is a dict:
+Standard ISAs in src/isa/ are auto-discovered by scan.py; ISAS only holds overrides where an ISA's
+macro syntax or file layout is genuinely special. A pick is a dict:
   def      the definition's head (a symbol, or a list of them)
   files    globs under src/isa/<isa> to read (default: the files its files.cmake loads); exclude: to skip
   named    only a definition whose first argument is this symbol ((defparameter *table* ...))

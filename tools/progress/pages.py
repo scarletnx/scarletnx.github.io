@@ -423,49 +423,81 @@ def isa_detail_pages(data, stamp):
             bar = html_bar([(gd, 'g', 'done'), (gt - gd, 'off', 'remaining')], width=160)
             grp_rows.append('<tr><td>%s<td>%s<td align="right">%d/%d (-%d, %s)</tr>'
                             % (esc(g or '(all)'), bar, gd, gt, gt - gd, pc(gd, gt)))
-        grp_html = ''
-        if grp_rows:
-            grp_html = (
-                '<h2>Instruction groups (%d)</h2>\n'
-                '<table border="1" cellpadding="2" cellspacing="0">\n'
-                '<tr><th>group<th>coverage<th>done / total</tr>\n%s\n</table>\n'
-                % (len(grp_rows), '\n'.join(grp_rows))
-            )
         note_html = '<p><b>Note:</b> %s.</p>\n' % esc(v['note']) if v.get('note') else ''
-        intro = (
+        base_intro = (
             '<h1>xspe progress: ISA <code>%s</code> (%s)</h1>\n%s\n'
             '<p><a href="../isas.html">All ISAs</a> | <a href="../../xspe/">xspe models</a> — '
             'at <code>%s</code>: <b>%d / %d</b> forms with semantics (<b>%s</b>), '
-            '<b>%d remaining</b>.</p>\n%s%s'
+            '<b>%d remaining</b>.</p>\n%s'
             % (esc(n), esc(v['kind']), nav('../'), esc(stamp), v['done'], v['total'],
-               pc(v['done'], v['total']), rem, note_html, grp_html)
+               pc(v['done'], v['total']), rem, note_html)
         )
         todo = list(v.get('todo') or [])
         # Group todo items into compact rows of 6 codes so pagination stays crisp & < 16 KB
         todo_rows = []
         for i in range(0, len(todo), 6):
             todo_rows.append('<tr><td>' + '</td><td>'.join('<code>%s</code>' % esc(x) for x in todo[i:i + 6]) + '</td></tr>')
-        if not todo_rows:
-            out['isa/%s.html' % n] = page('xspe progress: ISA %s' % n, intro, up='../../../')
-            continue
 
-        # Check if intro + groups + todo fits on page 1; otherwise paginate todo cleanly
-        tbl_hdr = '<h2>Remaining instructions (%d)</h2>\n<table border="1" cellpadding="2">\n' % len(todo)
-        first_overhead = len(intro.encode('utf-8')) + 1100
-        if first_overhead > PAGE_BUDGET - 2000:
-            # Put groups on page 1, todo chunks starting on page 2
-            chunks = [[]] + _chunk_rows(todo_rows, 1600)
-        else:
-            chunks = _chunk_rows(todo_rows, first_overhead)
-        for i, ch in enumerate(chunks, 1):
+        grp_hdr = (
+            '<h2>Instruction groups (%d)</h2>\n'
+            '<table border="1" cellpadding="2" cellspacing="0">\n'
+            '<tr><th>group<th>coverage<th>done / total</tr>\n'
+            % len(grp_rows)
+        )
+        todo_hdr = '<h2>Remaining instructions (%d)</h2>\n<table border="1" cellpadding="2">\n' % len(todo)
+
+        # Pack BOTH grp_rows and todo_rows cleanly across pages so even 100+ groups (e.g. dx12) stay < 16 KB
+        pages_spec = []   # list of (grp_slice, todo_slice)
+        first_lim = PAGE_BUDGET - len(base_intro.encode('utf-8')) - 1000
+        cont_lim = PAGE_BUDGET - 1700
+        cur_g, cur_t, cur_sz = [], [], 0
+        lim = first_lim
+
+        def flush_page():
+            nonlocal cur_g, cur_t, cur_sz, lim
+            pages_spec.append((cur_g, cur_t))
+            cur_g, cur_t, cur_sz = [], [], 0
+            lim = cont_lim
+
+        if grp_rows:
+            cur_sz += len(grp_hdr.encode('utf-8')) + 16
+            for row in grp_rows:
+                rsz = len(row.encode('utf-8')) + 1
+                if cur_g and cur_sz + rsz > lim:
+                    flush_page()
+                    cur_sz = len(grp_hdr.encode('utf-8')) + 16
+                cur_g.append(row)
+                cur_sz += rsz
+
+        if todo_rows:
+            th_sz = len(todo_hdr.encode('utf-8')) + 16
+            if cur_g and cur_sz + th_sz + len(todo_rows[0].encode('utf-8')) + 1 > lim:
+                flush_page()
+            cur_sz += th_sz
+            for row in todo_rows:
+                rsz = len(row.encode('utf-8')) + 1
+                if cur_t and cur_sz + rsz > lim:
+                    flush_page()
+                    cur_sz = th_sz
+                cur_t.append(row)
+                cur_sz += rsz
+
+        if cur_g or cur_t or not pages_spec:
+            pages_spec.append((cur_g, cur_t))
+
+        for i, (g_ch, t_ch) in enumerate(pages_spec, 1):
             rel = 'isa/%s.html' % n if i == 1 else 'isa/%s-%d.html' % (n, i)
-            pager = _pager(n, i, len(chunks))
-            head = intro if i == 1 else (
-                '<h1>xspe progress: ISA <code>%s</code> — remaining instructions (page %d)</h1>\n%s\n'
+            pager = _pager(n, i, len(pages_spec))
+            head = base_intro if i == 1 else (
+                '<h1>xspe progress: ISA <code>%s</code> (page %d)</h1>\n%s\n'
                 '<p><a href="%s.html">Back to %s summary</a> | <a href="../isas.html">All ISAs</a></p>\n'
                 % (esc(n), i, nav('../'), esc(n), esc(n)))
-            tbl = (tbl_hdr + '\n'.join(ch) + '\n</table>\n') if ch else ''
-            out[rel] = page('xspe progress: ISA %s' % n, '%s%s%s%s' % (head, pager, tbl, pager), up='../../../')
+            parts = []
+            if g_ch:
+                parts.append(grp_hdr + '\n'.join(g_ch) + '\n</table>\n')
+            if t_ch:
+                parts.append(todo_hdr + '\n'.join(t_ch) + '\n</table>\n')
+            out[rel] = page('xspe progress: ISA %s' % n, '%s%s%s%s' % (head, pager, ''.join(parts), pager), up='../../../')
     return out
 
 
