@@ -233,9 +233,7 @@ def index(data, stamp, have_png=True, note=''):
     dc = data['devices']['counts']
     dev_other = sum(v for k, v in dc.items() if k not in ('audio', 'io', 'usb', 'timer', 'irq', 'storage', 'video', 'gpu'))
 
-    def_note = (' (+%d WebKit deferred)' % def_hle['total']) if def_hle['total'] else ''
-
-    # 1. Pure-HTML stacked progress bar summary table (OS HLE in its natural place beside Core Systems)
+    # 1. Pure-HTML stacked progress bar summary table (WebKit kept in its own separate deferred category!)
     sum_rows = [
         '<tr><td><a href="isas.html">1. Guest ISAs</a> (%d)<td>%s<td><b>%.1f%%</b> (%d/%d forms)</tr>'
         % (len(data['isas']), html_bar([(id_d, 'g', 'done'), (id_t - id_d, 'off', 'left')], width=180),
@@ -254,9 +252,19 @@ def index(data, stamp, have_png=True, note=''):
         '<tr><td><a href="machines.html#components">3b. Components</a><td>%s<td><b>%.1f%%</b> (%d/%d checks)</tr>'
         % (html_bar([(cd, 'g', 'present'), (ct - cd, 'off', 'absent')], width=180),
            render.pct(cd, ct), cd, ct),
-        '<tr><td><a href="machines.html#hle">3c. OS HLE</a><td>%s<td><b>%.1f%%</b> (%d impl, %d stub / %d)%s</tr>'
+        '<tr><td><a href="machines.html#hle">3c. OS HLE (Active)</a><td>%s<td><b>%.1f%%</b> (%d impl, %d stub / %d)</tr>'
         % (html_bar([(fd, 'b', 'implemented'), (fs, 'y', 'stub / unverified'), (fu, 'off', 'missing')], width=180),
-           render.pct(fd, ft), fd, fs, ft, esc(def_note)),
+           render.pct(fd, ft), fd, fs, ft),
+    ]
+    if def_hle['total']:
+        def_done_sum = sum(tb.get('deferred_done', 0) for ts in data['functions'].values() for tb in ts)
+        sum_rows.append(
+            '<tr><td><a href="machines.html#webkit">3d. Deferred: WebKit / Browser</a><td>%s'
+            '<td><b>%.1f%%</b> (%d/%d funcs, %d libs — not targeted now)</tr>'
+            % (html_bar([(def_done_sum, 'b', 'implemented'), (def_hle['total'] - def_done_sum, 'sk', 'deferred')], width=180),
+               render.pct(def_done_sum, def_hle['total']), def_done_sum, def_hle['total'], len(def_hle['libs']))
+        )
+    sum_rows += [
         '<tr><td><a href="devices.html">4. Shared Devices</a> (%d)<td>%s<td><b>%d chips</b> (%d wired, %d cats)</tr>'
         % (dev_tot, html_bar([(dc.get('audio', 0), 'g', 'audio'), (dc.get('io', 0) + dc.get('usb', 0), 'b', 'io/usb'),
                               (dc.get('timer', 0) + dc.get('irq', 0), 'y', 'timer/irq'), (dc.get('storage', 0), 'o', 'storage'),
@@ -291,17 +299,10 @@ def index(data, stamp, have_png=True, note=''):
             dev_cells.append(('g' if item['used_by'] else 'b', item['id']))
 
     def_hle_html = ''
-    if def_hle['total']:
-        top_libs = ', '.join('<code>%s</code>' % esc(lib) for _, lib, _ in def_hle['libs'][:4])
-        def_hle_html = ('<p><b>Deferred OS HLE (not targeted now):</b> %s (%d WebKit/JSC/WebRTC libs, '
-                        '%d funcs excluded above). ' % (top_libs, len(def_hle['libs']), def_hle['total']))
     if unv.get('checked'):
-        unv_part = ('<b>Unverified (no standalone <code>tests/&lt;area&gt;/</code>):</b> '
-                    '%d ISAs, %d machines, %d devices.'
-                    % (len(unv['isas']), len(unv['machines']), len(unv['devices'])))
-        def_hle_html = (def_hle_html + unv_part + '</p>\n') if def_hle_html else ('<p>' + unv_part + '</p>\n')
-    elif def_hle_html:
-        def_hle_html += '</p>\n'
+        def_hle_html = ('<p><b>Unverified (no standalone <code>tests/&lt;area&gt;/</code>):</b> '
+                        '%d ISAs, %d machines, %d devices.</p>\n'
+                        % (len(unv['isas']), len(unv['machines']), len(unv['devices'])))
 
     def build_grids(title_mode='all', unit=1000):
         def prep(cells, keep):
@@ -667,26 +668,30 @@ def machines_pages(data, stamp, comp_labels, have_png=True):
                             bar, tb['done'], st_cnt, tb['total'], pc(tb['done'], tb['total']), esc(tb['source'])))
 
     def_hle = data.get('deferred_hle') or {'total': 0, 'libs': []}
-    def_hle_note = ''
+    def_hle_block = ''
     if def_hle['total']:
-        libs_txt = ', '.join('<code>%s</code> (%d)' % (esc(lib), cnt) for _, lib, cnt in def_hle['libs'])
-        def_hle_note = (
-            '<p><b>Deferred (not targeted now):</b> %d WebKit / JSC / WebRTC functions across %d libraries '
-            'excluded from the active OS HLE totals above: %s.</p>\n'
-            % (def_hle['total'], len(def_hle['libs']), libs_txt)
+        wk_rows = []
+        for sysn, lib, cnt in def_hle['libs']:
+            wk_rows.append('<tr><td>%s<td><code>%s</code><td>%s<td align="right">0 / %d (0.00%%)</tr>'
+                           % (esc(sysn), esc(lib), html_bar([(cnt, 'sk', 'deferred')], width=150), cnt))
+        def_hle_block = (
+            '<h2 id="webkit">Deferred: WebKit / Browser Engine (%d funcs, %d libs — not targeted now)</h2>\n'
+            '<p>Tracked in its own separate category so browser-engine libraries do not inflate active OS HLE.</p>\n'
+            '<table border="1" cellpadding="2">\n<tr><th>system<th>library<th>status<th>done / total</tr>\n%s\n</table>\n'
+            % (def_hle['total'], len(def_hle['libs']), '\n'.join(wk_rows))
         )
 
     hle_block = (
         '<h2 id="os">OS Layers (<code>src/os/</code>)</h2>\n'
         '<table border="1" cellpadding="2">\n<tr><th>OS layer<th>files<th>used by</tr>\n%s\n</table>\n'
-        '<h2 id="hle">OS HLE Function Tables (impl vs stub/unverified vs missing)</h2>\n'
+        '<h2 id="hle">OS HLE (Active, game-facing — impl vs stub/unverified vs missing)</h2>\n'
         '<p>Blue = real handler, Amber = stub / trivial <code>rc-ok</code> / <code>defhle-todo</code> (unverified), '
         'Grey = unimplemented.</p>\n'
         '<table border="1" cellpadding="2">\n<tr><th>system<th>table<th>coverage<th>impl / stub / total<th>source</tr>\n'
         '%s\n</table>\n%s'
         % ('\n'.join(os_rows) or '<tr><td colspan="3">none</td></tr>',
            '\n'.join(funcs) or '<tr><td colspan="5">none</td></tr>',
-           def_hle_note)
+           def_hle_block)
     )
 
     intro = (

@@ -2,8 +2,10 @@
 <!-- body of about.html (tools/progress/pages.py adds head and nav) -->
 <h1>xspe progress: what it counts</h1>
 <p>Measured live from xspe's source tree by <code>tools/gen-progress.py</code> (Python 3 standard library only)
-every time the site builds. Every overview and category bar chart is rendered directly in plain HTML (zero CSS,
-zero JavaScript, zero inline SVG, strictly under 16 KB per page) with each layer kept in its own denominator.</p>
+every time the site builds. Every overview bar, proportional square-cell map (<code>1 sq = 1,000</code>
+forms/functions/sets; <code>1 sq = 1</code> host/machine/device), and category chart is rendered directly in plain
+HTML (zero CSS, zero JavaScript, zero inline SVG, zero bar-chart images, strictly under 16 KB per page) with each
+layer kept in its own denominator.</p>
 <ul>
 <li><a href="#isas">Chart 1: Guest ISAs</a></li>
 <li><a href="#hosts">Chart 2: Host Targets</a></li>
@@ -45,11 +47,15 @@ end-to-end maturity:</p>
 <li><b>Skeleton:</b> <code>machine.cmake</code> stops configure with <code>FATAL_ERROR</code>.</li>
 </ul>
 <p>Hardware components check CPU, GPU/video, audio, input, storage, loader and OS/HLE across the machine and all
-<code>src/dev/</code> and <code>src/os/</code> areas it wires. Committed OS HLE function tables (Horizon SVCs/IPC/hooks,
-Vita NIDs, Xbox kernel exports, 3DS IPC, Orbis NIDs, PS3 PRX/LV2) are tracked separately so massive OS tables never
-distort hardware machine counts. Browser/WebKit runtime libraries not targeted now (<code>libSceNKWebKit</code>,
-<code>libSceJsc</code>, <code>libwebrtc</code>, <code>libScePosixForWebKit</code>, etc.) are deferred out of the
-active OS HLE denominator and reported transparently alongside it.</p>
+<code>src/dev/</code> and <code>src/os/</code> areas it wires. OS HLE tables (Horizon <code>defipc-command</code>,
+<code>defhook</code> and SVCs; 3DS <code>defctr-command</code>/<code>defctr-raw-command</code>; Vita NIDs; Xbox kernel
+exports; Orbis NIDs; PS3 PRX/LV2) report three explicit states: <b>Implemented</b> (real handler), <b>Stub /
+Unverified</b> (<code>:stub t</code>, trivial <code>rc-ok</code>/<code>+ok+</code>/<code>0</code> stubs,
+<code>defhle-todo</code>), and <b>Missing</b>. Browser and WebKit runtime libraries not targeted now
+(<code>libSceNKWebKit</code>, <code>libSceJsc</code>, <code>libwebrtc</code>, <code>libScePosixForWebKit</code>, etc.)
+are placed in their own separate <b>Deferred: WebKit / Browser Engine</b> category (<code>machines.html#webkit</code>)
+outside the active OS HLE denominator. Items without standalone <code>tests/&lt;area&gt;/</code> coverage are reported
+explicitly as unverified.</p>
 
 <h2><a name="devices">Chart 4: Shared Devices (<code>src/dev/</code>)</a></h2>
 <p>Auto-discovers every reusable peripheral chip under <code>src/dev/</code> (both 1-level <code>src/dev/&lt;chip&gt;/</code>

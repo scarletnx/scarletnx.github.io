@@ -105,17 +105,57 @@ workflow makes it from xspe's `main`, or from a checkout:
 python3 tools/gen-xspe-hooks.py ~/xspe _site/manual/xspe-hooks
 ```
 
-`manual/xspe-progress/` is xspe's progress map, linked from the main page and the xspe models' page: how far xspe
-is, measured from its tree by `tools/gen-progress.py` (its modules in `tools/progress/`, the rule table
-`rules.py`): an overview (the ISAs' forms with semantics, the machines' components and known OS functions, as a
-treemap of tiles split into cells), a detail map in one picture (every library, interface, module and instruction
-group, a cell each), badges, pages of the counts, and a history, one point a day of xspe's `main`. The pictures are
-SVG and PNG (`rsvg-convert`, then GraphicsMagick to 64 colours; the workflow installs both, and without them the
-pages show the SVGs); the pages are plain and small. The history (`history.json`) is kept between runs in the
-Actions cache, keyed by the tool's sources, so a day is measured once: `build-site.sh` reads and writes it where
-`XSPE_PROGRESS_HISTORY` says. Its page `about.html` says what each panel counts. `tests/check-progress.sh` checks
-the tool on its fixtures and on a small xspe made for it:
+`manual/xspe-progress/` is xspe's progress tracker, linked from the main page and the xspe models' page: how far
+xspe is across every architectural layer, measured live from an xspe tree by `tools/gen-progress.py` and its modules
+in `tools/progress/` (Python 3 stdlib only):
+
+- **Pure static HTML (`< 16 KB` per page, no CSS, no JS, no inline `<svg>`, no bar-chart images):** the overview
+  (`index.html`) and all category pages (`isas.html`, `hosts.html`, `machines.html`, `devices.html`, `mame.html`)
+  render horizontal stacked progress bars and proportional square-cell overview grids directly in plain HTML using
+  classic `bgcolor` table cells (`1 sq = 1,000` forms/functions/sets; `1 sq = 1` host/machine/device), with automatic
+  pagination so every generated page stays under `tools/check-site.py`'s 16 KB cap.
+- **Self-maintaining auto-discovery:**
+  - *Guest ISAs (`scan.py`, `rules.py`):* uses explicit rules for external tables (Sail, SDM, binutils, Mesa) and
+    automatically discovers any new ISA in `src/isa/` via `DEF*ENC`, self-defining `DEF*` macros (with `-refused` /
+    `:unread` / `:absent` detection), or opcode dispatch. Incomplete ISAs (`< 100%`) are listed directly on
+    `index.html` and link to paginated per-ISA breakdown pages (`isa/<name>[-N].html`) showing every instruction group
+    and every exact remaining instruction name.
+  - *Host Targets (`hosts.py`):* auto-discovered separately from guest ISAs across four layers — native recompiler
+    backends (`src/rec/`), `isel` host tile tables & SAT backends (`src/isel/`), host OS & runtime platforms
+    (`tools/ctil/resolute/` + `src/hostisa/`), and host GPU presenters (`src/present/` + `src/files.cmake`).
+  - *Core Systems & OS Layers (`machines.py`):* scans both 1-level (`src/sys/<board>/`) and 2-level
+    (`src/sys/<family>/<board>/`) machines plus `src/os/<os>/`, classifying real end-to-end maturity (multi-host
+    native recomp, x86 native recomp, active interpreter, bring-up/headless, skeleton) and hardware components.
+  - *3-state OS HLE & Deferred WebKit (`machines.py`, `progress.py`):* measures **Implemented**, **Stub / Unverified**
+    (`:stub t`, trivial `rc-ok`/`+ok+`/`0` stubs, `defhle-todo`), and **Missing** across Horizon (`defipc-command`,
+    `defhook`, SVCs), 3DS (`defctr-command`/`defctr-raw-command`), Orbis, PS3 (PRX/LV2), Vita, and Xbox. Browser and
+    WebKit runtime libraries not targeted now (`libSceNKWebKit`, `libSceJsc`, `libwebrtc`, etc.) are tracked in their
+    own separate **Deferred: WebKit / Browser Engine** category (`machines.html#webkit`) so they do not distort active
+    game-facing OS HLE percentages.
+  - *Shared Devices (`devices.py`):* auto-discovers 1-level (`src/dev/<chip>/`) and 2-level
+    (`src/dev/<category>/<chip>/`) packages grouped by xspe's official categories (`audio`, `video`, `gpu`, `storage`,
+    `timer`, `irq`, `io`, `usb`, `input`, `net`, `bus`, `soc`, `mem`, `crypto`, `coproc`, `misc`).
+  - *Unverified / untested visibility (`progress.py`):* checks `tests/isa/`, `tests/sys/`, and `tests/dev/` (checked
+    out by `.github/workflows/site.yml`) and flags items without standalone test coverage.
+  - *Full MAME Oracle catalog (`mame.py`, `tools/progress/mame_catalog.json.gz`):* compact gzipped catalog of all
+    MAME driver families and machine sets (parents + clones) extracted from `mamedev/mame`'s `src/mame/mame.lst` and
+    driver `#include` headers, cross-linked live against `src/isa/`, `src/dev/`, and active `src/sys/`, paginated by
+    category under `mame/<category>[-N].html`. To refresh `mame_catalog.json.gz`, parse `src/mame/mame.lst` and driver
+    headers from a clean `mamedev/mame` checkout into the same schema (`source`, `total_drivers`, `total_sets`,
+    `total_parents`, `total_clones`, `drivers`) without commercial game titles or local paths.
+- **Optional graphics & daily history:** `detail.svg` / `detail.png` (1600 px squarified treemap cell map),
+  `history.svg` / `history.png` (daily trend cached via `XSPE_PROGRESS_HISTORY` in Actions cache), and four small
+  `badge-*.svg` files for READMEs (`rsvg-convert` + optional GraphicsMagick `gm` when installed).
+
+### Building and testing locally
 
 ```sh
+# Generate xspe-progress alone (with optional daily history cache)
 python3 tools/gen-progress.py ~/xspe _site/manual/xspe-progress --history ~/.cache/history.json
+
+# Run the site's verification suite
+sh tests/check-progress.sh     # tools/progress unit tests + end-to-end gen-progress check
+sh tests/check-build.sh        # full build-site.sh partial-failure & check-site --drop checks
+sh tests/check-site.sh         # check-site.py rule checks (no JS/CSS/inline SVG, <= 16 KB cap)
+python3 tools/check-site.py    # validate static HTML in the repository (or pass _site/)
 ```
