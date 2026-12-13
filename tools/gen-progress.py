@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""xspe's progress tracker: measured live from an xspe checkout, rendered directly as plain
-paginated HTML (top summary + pure-HTML history chart + true 1:1 squares-only body grids, no JS,
-no CSS, no inline SVG, no chart images, strictly < 16 KB per page) while still generating and
-retaining progress.svg/.png, detail.svg/.png, history.svg/.png, and README badges.
+"""xspe's progress tracker: measured live from an xspe checkout, rendered as treemap SVGs/PNGs
+(progress.svg/.png, detail.svg/.png, mame.svg/.png with all 43,616 MAME machine sets, history.svg/.png,
+and README badges) beside plain paginated HTML pages (no JS, no CSS, no inline SVG, < 16 KB each).
 
     tools/gen-progress.py XSPE OUT [--history FILE] [--ref main] [--scratch DIR]
 
@@ -72,21 +71,24 @@ def main(argv=None):
     print('%-14s %6d/%-6d %6.2f%% (%d/%d sets)' % (
         'mame_drivers', md_d[0], md_d[1], render.pct(*md_d), md_s[0], md_s[1]))
 
-    # Generate and retain SVG + PNG exports (HTML pages display directly in pure HTML without <img>)
+    # Generate SVG + PNG treemaps (progress.svg, detail.svg, mame.svg with all 43,616 sets)
     ov_panels = progress.panels(data)
     progress_svg_path = os.path.join(a.out, 'progress.svg')
     detail_svg_path = os.path.join(a.out, 'detail.svg')
+    mame_svg_path = os.path.join(a.out, 'mame.svg')
     write(progress_svg_path, render.svg(ov_panels))
     write(detail_svg_path, render.detail_svg(ov_panels, progress.detail_panels(data)))
+    write(mame_svg_path, render.svg(progress.mame_panels(data), width=1200))
 
     note = ''
     try:
         have_png = png(progress_svg_path) is not None
         if have_png:
             png(detail_svg_path)
+            png(mame_svg_path)
         else:
             note = 'no rsvg-convert where the site was made'
-            print('gen-progress: no rsvg-convert, no PNG for SVG exports', file=sys.stderr)
+            print('gen-progress: no rsvg-convert, no PNG: the pages show the SVGs', file=sys.stderr)
     except (OSError, subprocess.CalledProcessError) as e:
         have_png, note = False, 'rsvg-convert failed (%s)' % e
         print('gen-progress: %s' % note, file=sys.stderr)
@@ -104,9 +106,23 @@ def main(argv=None):
           render.badge('MAME ready', '%.1f%% (%d/%d)' % (render.pct(mr_d, mr_t), mr_d, mr_t),
                        render.pct(mr_d, mr_t)))
 
-    # Compute daily history first so index.html can render the pure-HTML history chart in its top summary
+    # Plain paginated HTML pages (strictly < 16 KB each, no CSS/JS/inline SVG)
+    comp = {c['key']: c['label'] for c in rules.COMPONENTS}
+    write(os.path.join(a.out, 'index.html'), pages.index(data, stamp, have_png, note))
+    for fname, text in pages.isas_pages(data, stamp, have_png).items():
+        write(os.path.join(a.out, fname), text)
+    for rel, text in pages.isa_detail_pages(data, stamp).items():
+        write(os.path.join(a.out, rel), text)
+    write(os.path.join(a.out, 'hosts.html'), pages.hosts_page(data, stamp, have_png))
+    for fname, text in pages.machines_pages(data, stamp, comp, have_png).items():
+        write(os.path.join(a.out, fname), text)
+    for fname, text in pages.devices_pages(data, stamp, have_png).items():
+        write(os.path.join(a.out, fname), text)
+    for rel, text in pages.mame_pages(data, stamp, have_png).items():
+        write(os.path.join(a.out, rel), text)
+    write(os.path.join(a.out, 'about.html'), pages.about())
+
     status = 0
-    points = None
     try:
         if not a.history:
             raise RuntimeError('no --history file given')
@@ -121,22 +137,6 @@ def main(argv=None):
         if a.history:
             print('gen-progress: the history is not made: %s' % e, file=sys.stderr)
             status = 3
-
-    # Pure plain paginated HTML pages (every single page strictly < 16 KB, squares-only, zero chart <img>)
-    comp = {c['key']: c['label'] for c in rules.COMPONENTS}
-    write(os.path.join(a.out, 'index.html'), pages.index(data, stamp, have_png, note, points=points))
-    for fname, text in pages.isas_pages(data, stamp, have_png).items():
-        write(os.path.join(a.out, fname), text)
-    for rel, text in pages.isa_detail_pages(data, stamp).items():
-        write(os.path.join(a.out, rel), text)
-    write(os.path.join(a.out, 'hosts.html'), pages.hosts_page(data, stamp, have_png))
-    for fname, text in pages.machines_pages(data, stamp, comp, have_png).items():
-        write(os.path.join(a.out, fname), text)
-    for fname, text in pages.devices_pages(data, stamp, have_png).items():
-        write(os.path.join(a.out, fname), text)
-    for rel, text in pages.mame_pages(data, stamp, have_png).items():
-        write(os.path.join(a.out, rel), text)
-    write(os.path.join(a.out, 'about.html'), pages.about())
     return status
 
 

@@ -109,13 +109,13 @@ python3 tools/gen-xspe-hooks.py ~/xspe _site/manual/xspe-hooks
 xspe is across every architectural layer, measured live from an xspe tree by `tools/gen-progress.py` and its modules
 in `tools/progress/` (Python 3 stdlib only):
 
-- **Pure static HTML (`< 16 KB` per page, no CSS, no JS, no inline `<svg>`, no chart `<img>`):** `index.html` opens
-  with a compact top summary (quick-scan rollup table + pure-HTML daily history square chart), followed by the body
-  using genuine 1:1 square-cell grids (1 square per ISA, host, machine, OS HLE table, deferred WebKit library, shared
-  chip, ISA group, or MAME category — no `1=N` scaling anywhere) across every page (`index.html`, `isas.html`,
-  `hosts.html`, `machines.html`, `devices.html`, `mame.html`, `isa/*.html`, `history.html`), with automatic pagination
-  so every generated page stays under `tools/check-site.py`'s 16 KB cap. SVG and PNG exports (`progress.svg`/`.png`,
-  `detail.svg`/`.png`, `history.svg`/`.png`, and `badge-*.svg`) are still generated and linked alongside the pages.
+- **Plain static HTML + squarified treemap SVGs/PNGs (`< 16 KB` per page, no CSS, no JS, no inline `<svg>`):**
+  follows the site's original treemap design — `index.html` shows the flat badges, a clean separated summary table,
+  and `progress.png` (linked to `progress.svg`); `detail.png`/`detail.svg` shows every ISA group and OS HLE library at
+  1 cell per form; `mame.html` shows `mame.png`/`mame.svg` drawing all 43,616 MAME machine sets (1 square per set) and
+  3,418 driver families; `history.html` shows `history.png`/`history.svg` line curves + daily log; and every category
+  page (`isas.html`, `hosts.html`, `machines.html`, `devices.html`, `isa/*.html`, `mame/*.html`) uses plain HTML
+  tables auto-paginated under `tools/check-site.py`'s 16 KB cap.
 - **Self-maintaining auto-discovery:**
   - *Guest ISAs (`scan.py`, `rules.py`):* uses explicit rules for external tables (Sail, SDM, binutils, Mesa) and
     automatically discovers any new ISA in `src/isa/` via `DEF*ENC`, self-defining `DEF*` macros (with `-refused` /

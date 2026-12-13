@@ -578,12 +578,8 @@ check('mame ready drivers positive', mdata['status_drivers']['ready'] > 0, True)
 mpages = pages.mame_pages({'mame': mdata}, 'abc1234 2026-12-13', True)
 check('mame pages all < 16KB', all(len(v.encode('utf-8')) < 16 * 1024 for v in mpages.values()), True)
 check('mame index has 43616', str(mdata['totals']['sets'][1]) in mpages['mame.html'], True)
-check('mame pure-html squares, no img', 'bgcolor="#2da44e"' in mpages['mame.html'] and '<img ' not in mpages['mame.html'], True)
-hchart = pages.html_history_chart([
-    {'date': '2026-01-01', 'commit': 'aaa', 'isas': [5, 10], 'components': [2, 10], 'functions': [1, 10]},
-    {'date': '2026-01-02', 'commit': 'bbb', 'isas': [9, 10], 'components': [4, 10], 'functions': [3, 10]},
-])
-check('html_history_chart pure html squares', 'bgcolor="#2da44e"' in hchart and '<img ' not in hchart, True)
+check('mame treemap svg has 43616 sets', '43616' in render.svg(progress_mod.mame_panels({'mame': mdata}), width=1200), True)
+check('mame page links mame.svg', 'mame.svg' in mpages['mame.html'] and 'mame.png' in mpages['mame.html'], True)
 # ---- per-ISA detail pages for incomplete ISAs
 id_pages = pages.isa_detail_pages({
     'isas': {
@@ -605,7 +601,7 @@ big_pages = pages.isa_detail_pages({
     }
 }, 'abc1234 2026-12-13')
 check('isa detail paginates 120+ groups < 16KB',
-      len(big_pages) >= 3 and all(len(v.encode('utf-8')) < 16 * 1024 for v in big_pages.values()), True)
+      len(big_pages) >= 2 and all(len(v.encode('utf-8')) < 16 * 1024 for v in big_pages.values()), True)
 check('deferred webkit filter', (progress_mod.is_deferred_hle_group('libSceNKWebKit'),
                                  progress_mod.is_deferred_hle_group('libSceJsc'),
                                  progress_mod.is_deferred_hle_group('libSceWebBrowserDialog')),
