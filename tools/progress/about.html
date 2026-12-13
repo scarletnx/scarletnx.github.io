@@ -2,10 +2,10 @@
 <!-- body of about.html (tools/progress/pages.py adds head and nav) -->
 <h1>xspe progress: what it counts</h1>
 <p>Measured live from xspe's source tree by <code>tools/gen-progress.py</code> (Python 3 standard library only)
-every time the site builds. Every overview bar, proportional square-cell map (<code>1 sq = 1,000</code>
-forms/functions/sets; <code>1 sq = 1</code> host/machine/device), and category chart is rendered directly in plain
-HTML (zero CSS, zero JavaScript, zero inline SVG, zero bar-chart images, strictly under 16 KB per page) with each
-layer kept in its own denominator.</p>
+every time the site builds. Every page follows a consistent top-summary to body layout rendered directly in plain
+HTML using square-cell grids (1:1 per ISA, host, machine, device and ISA group; <code>1 sq = 1k</code> only for
+multi-thousand HLE and MAME catalogs, plus a pure-HTML daily history square chart) with zero CSS, zero JavaScript,
+zero inline SVG, zero chart images, and strictly under 16 KB per page.</p>
 <ul>
 <li><a href="#isas">Chart 1: Guest ISAs</a></li>
 <li><a href="#hosts">Chart 2: Host Targets</a></li>

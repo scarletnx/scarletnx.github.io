@@ -3,7 +3,7 @@
 """xspe's progress map (about.html): measures an xspe tree into plain data (measure) — Guest ISAs,
 4-layer Host Targets, 1/2-level Core Systems & OS layers, 3-state OS HLE (with deferred WebKit
 separated), Shared Devices, unverified test coverage, and Full MAME Oracle Coverage — and emits
-pure-HTML stacked bar pages (pages.py) plus the optional detail cell map and badges. Stdlib only."""
+pure-HTML square-cell pages (pages.py) plus the optional detail cell map and badges. Stdlib only."""
 
 import os
 import subprocess

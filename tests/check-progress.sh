@@ -36,8 +36,9 @@ if command -v rsvg-convert >/dev/null; then
 else
     grep -q 'No PNG this time' "$out/index.html" || fail "no PNG and the page doesn't say so"
 fi
-grep -q 'bgcolor="#2da44e"' "$out/index.html" || fail "index.html: no pure-HTML stacked bars"
+grep -q 'bgcolor="#2da44e"' "$out/index.html" || fail "index.html: no pure-HTML square grids"
 grep -q '<img ' "$out/index.html" && fail "index.html: should render directly in HTML, not as an image"
+grep -q '<img ' "$out/history.html" && fail "history.html: should render directly in HTML, not as an image"
 grep -q '<tr><td>rv64<td>cpu<td>2<td>2<td>100.00%<td>2' "$out/isas.html" || fail "isas.html: rv64 is not 2/2 in 2 groups"
 grep -q 'history 2026-01-02' "$tmp/log" || fail "the history measured no 2026-01-02"
 python3 tools/check-site.py "$out" >"$tmp/check" || { cat "$tmp/check"; fail "check-site.py: the pages fail"; }
