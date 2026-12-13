@@ -111,9 +111,11 @@ in `tools/progress/` (Python 3 stdlib only):
 
 - **Pure static HTML (`< 16 KB` per page, no CSS, no JS, no inline `<svg>`, no chart `<img>`):** `index.html` opens
   with a compact top summary (quick-scan rollup table + pure-HTML daily history square chart), followed by the body
-  using consistent 1:1 square-cell grids (scaled to `1 sq = 1k` only for multi-thousand HLE and MAME catalogs) across
-  every page (`index.html`, `isas.html`, `hosts.html`, `machines.html`, `devices.html`, `mame.html`, `isa/*.html`,
-  `history.html`), with automatic pagination so every generated page stays under `tools/check-site.py`'s 16 KB cap.
+  using genuine 1:1 square-cell grids (1 square per ISA, host, machine, OS HLE table, deferred WebKit library, shared
+  chip, ISA group, or MAME category — no `1=N` scaling anywhere) across every page (`index.html`, `isas.html`,
+  `hosts.html`, `machines.html`, `devices.html`, `mame.html`, `isa/*.html`, `history.html`), with automatic pagination
+  so every generated page stays under `tools/check-site.py`'s 16 KB cap. SVG and PNG exports (`progress.svg`/`.png`,
+  `detail.svg`/`.png`, `history.svg`/`.png`, and `badge-*.svg`) are still generated and linked alongside the pages.
 - **Self-maintaining auto-discovery:**
   - *Guest ISAs (`scan.py`, `rules.py`):* uses explicit rules for external tables (Sail, SDM, binutils, Mesa) and
     automatically discovers any new ISA in `src/isa/` via `DEF*ENC`, self-defining `DEF*` macros (with `-refused` /
