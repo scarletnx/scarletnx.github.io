@@ -580,6 +580,40 @@ check('mame pages all < 16KB', all(len(v.encode('utf-8')) < 16 * 1024 for v in m
 check('mame index has 43616', str(mdata['totals']['sets'][1]) in mpages['mame.html'], True)
 check('mame pure-html bars, no img', 'bgcolor="#2da44e"' in mpages['mame.html'] and '<img ' not in mpages['mame.html'], True)
 check('html_bar exact width', 'width="240"' in pages.html_bar([(3, 'g', 'a'), (1, 'off', 'b')]), True)
+# ---- per-ISA detail pages for incomplete ISAs
+id_pages = pages.isa_detail_pages({
+    'isas': {
+        'doneisa': {'kind': 'cpu', 'done': 2, 'total': 2, 'note': '', 'todo': [], 'groups': {'': [2, 2]}},
+        'partisa': {'kind': 'cpu', 'done': 1, 'total': 3, 'note': 'partial', 'todo': ['op_b', 'op_c'],
+                    'groups': {'alu': [1, 2], 'fp': [0, 1]}},
+    }
+}, 'abc1234 2026-12-13')
+check('isa detail only incomplete', list(id_pages.keys()), ['isa/partisa.html'])
+check('isa detail lists todo & groups', '<code>op_b</code>' in id_pages['isa/partisa.html']
+      and 'alu' in id_pages['isa/partisa.html'] and len(id_pages['isa/partisa.html'].encode('utf-8')) < 16 * 1024, True)
+check('deferred webkit filter', (progress_mod.is_deferred_hle_group('libSceNKWebKit'),
+                                 progress_mod.is_deferred_hle_group('libSceJsc'),
+                                 progress_mod.is_deferred_hle_group('libSceWebBrowserDialog')),
+      (True, True, False))
+
+# ---- 3-state OS HLE (Horizon defipc-command, defhook, 3DS defctr-command: impl vs stub vs unimpl)
+h_ipc_root = tree({
+    'src/sys/horizon/ipc/iface.lisp': '; ipc\n',
+    'src/sys/horizon/service/acc.lisp':
+        '(defipc-command "nn::acc::I" 0 "Real" :outs ((x i32)) (setq x 1) rc-ok)\n'
+        '(defipc-command "nn::acc::I" 1 "StubBody" rc-ok)\n'
+        '(defipc-command "nn::acc::I" 2 "StubKw" :stub t)\n'
+        '(defipc-command "nn::acc::I" 3 "Unimpl")\n',
+    'src/sys/horizon/nn/hook.lisp': '; hook\n',
+    'src/sys/horizon/nn/alloc.lisp':
+        '(defhook h-real "malloc" :family alloc :args ((s :u64)) (alloc-take s))\n'
+        '(defhook h-stub "nop_fn" :family alloc :args () 0)\n',
+})
+_, _, h_funcs = machines.measure_machines(scan.Tree(h_ipc_root), rules, {})
+h_by = {t['name']: t for t in h_funcs['horizon']}
+check('horizon defipc-command 3-state', h_by['IPC commands']['states'], ['impl', 'stub', 'stub', 'unimpl'])
+check('horizon defhook 3-state', h_by['SDK hooks']['states'], ['impl', 'stub'])
+shutil.rmtree(h_ipc_root)
 shutil.rmtree(mroot)
 
 print('OK' if not bad else '%d failed' % bad)

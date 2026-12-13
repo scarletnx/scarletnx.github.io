@@ -389,18 +389,125 @@ def orbis_nid(name):
     return ''.join(_NID_ALPHABET[(v >> (58 - 6 * i)) & 63] for i in range(10)) + _NID_ALPHABET[4 * (v & 15)]
 
 
+_TRIVIAL_STUB_ATOMS = {'0', 'nil', '+ok+', 'rc-ok', 'ok', '+rc-ok+', 't'}
+
+
+def _self_table_entries(tree, spec):
+    """3-state self-declared OS HLE tables (e.g. Horizon defipc-command, defhook, 3DS defctr-command):
+    returns [(key, state, group)] where state is 'impl', 'stub', or 'unimpl'."""
+    kind = spec['kind']
+    heads = spec.get('def_', spec.get('def'))
+    heads = {heads} if isinstance(heads, str) else set(heads)
+    seen, out = set(), []
+
+    for f in _forms(tree, spec['files'], heads):
+        if kind == 'ipc-cmd':
+            # (defipc-command "Interface" id "Name" :key val ... body...)
+            # (defctr-command "Interface" id "Name" :key val ... body...)
+            # (defctr-raw-command "Interface" id (in out) body...)
+            if len(f) < 4 or not isinstance(f[1], Str):
+                continue
+            iface = str(f[1])
+            cid = str(f[2])
+            if isinstance(f[3], Str):
+                label = str(f[3])
+            else:
+                label = cid
+            key = '%s %s (%s)' % (iface, label, cid)
+            tail = f[4:]
+            has_stub = False
+            i = 0
+            while i < len(tail) - 1 and type(tail[i]) is str and tail[i].startswith(':'):
+                if tail[i] == ':stub' and tail[i + 1] not in ('nil', '0'):
+                    has_stub = True
+                i += 2
+            body = [x for x in tail[i:] if not isinstance(x, Str)]
+            if not body:
+                st = 'stub' if has_stub else 'unimpl'
+            elif len(body) == 1 and type(body[0]) is str and body[0].lower() in _TRIVIAL_STUB_ATOMS:
+                st = 'stub'
+            elif len(body) == 1 and body[0] in (['values', '0'], ['return', '0'], ['progn', '0'], ['progn', 'rc-ok']):
+                st = 'stub'
+            else:
+                st = 'impl'
+            grp = iface
+        elif kind == 'hook-cmd':
+            # (defhook lisp-name "symbol" :family fam :ret ... :args (...) body...)
+            if len(f) < 4:
+                continue
+            if not (isinstance(f[2], Str) or (isinstance(f[2], list) and f[2] and isinstance(f[2][0], Str))):
+                continue
+            hname = symbol(f[1]) or str(f[1])
+            sym = str(f[2]) if isinstance(f[2], Str) else str(f[2][0])
+            key = '%s (%s)' % (hname, sym)
+            tail = f[3:]
+            i = 1 if (tail and isinstance(tail[0], list)) else 0
+            has_stub = False
+            grp = 'hooks'
+            while i < len(tail) - 1 and type(tail[i]) is str and tail[i].startswith(':'):
+                if tail[i] == ':stub' and tail[i + 1] not in ('nil', '0'):
+                    has_stub = True
+                elif tail[i] == ':family':
+                    fv = tail[i + 1]
+                    grp = str(fv) if isinstance(fv, Str) else (symbol(fv) or grp)
+                i += 2
+            body = [x for x in tail[i:] if not isinstance(x, Str)]
+            if has_stub or not body:
+                st = 'stub'
+            elif len(body) == 1 and type(body[0]) is str and body[0].lower() in _TRIVIAL_STUB_ATOMS:
+                st = 'stub'
+            elif len(body) == 1 and body[0] in (['values', '0'], ['return', '0'], ['progn', '0']):
+                st = 'stub'
+            else:
+                st = 'impl'
+        else:
+            continue
+        if key not in seen:
+            seen.add(key)
+            out.append((key, st, grp))
+    return out
+
+
 def measure_functions(tree, tables):
-    """[{'name', 'cells': [(key, done)], 'groups': [group of each cell]}] for one system's tables"""
+    """[{'name', 'source', 'cells': [(key, done)], 'states': [state], 'groups': [group]}] for one system's tables"""
     out = []
     for t in tables:
         if t.get('source') and not tree.exists(t['source']):
             continue
+        tkind = t['table'].get('kind', 'def')
+        if tkind in ('ipc-cmd', 'hook-cmd'):
+            rows = _self_table_entries(tree, t['table'])
+            if not rows:
+                continue
+            out.append({
+                'name': t['name'],
+                'source': t.get('source', ''),
+                'cells': [(k, st == 'impl') for k, st, _ in rows],
+                'states': [st for _, st, _ in rows],
+                'groups': [g or t['name'] for _, _, g in rows],
+            })
+            continue
         entries = table_entries(tree, t['table'])
         impl = set()
-        for spec in t['impl']:
+        for spec in t.get('impl', ()):
             impl |= implemented(tree, spec)
+        stubs = set()
+        for spec in t.get('stub_impl', ()):
+            stubs |= implemented(tree, spec)
+        states = []
+        cells = []
+        for k, links, _ in entries:
+            if links & impl:
+                cells.append((k, True))
+                states.append('impl')
+            elif links & stubs:
+                cells.append((k, False))
+                states.append('stub')
+            else:
+                cells.append((k, False))
+                states.append('unimpl')
         out.append({'name': t['name'], 'source': t.get('source', ''),
-                    'cells': [(k, bool(links & impl)) for k, links, _ in entries],
+                    'cells': cells, 'states': states,
                     'groups': [g or t['name'] for _, _, g in entries]})
     return out
 

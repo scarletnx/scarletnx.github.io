@@ -46,8 +46,10 @@ end-to-end maturity:</p>
 </ul>
 <p>Hardware components check CPU, GPU/video, audio, input, storage, loader and OS/HLE across the machine and all
 <code>src/dev/</code> and <code>src/os/</code> areas it wires. Committed OS HLE function tables (Horizon SVCs/IPC/hooks,
-Vita NIDs, Xbox kernel exports, 3DS IPC, Orbis 36.7k NIDs, PS3 PRX/LV2) are tracked separately so massive OS tables
-never distort hardware machine counts.</p>
+Vita NIDs, Xbox kernel exports, 3DS IPC, Orbis NIDs, PS3 PRX/LV2) are tracked separately so massive OS tables never
+distort hardware machine counts. Browser/WebKit runtime libraries not targeted now (<code>libSceNKWebKit</code>,
+<code>libSceJsc</code>, <code>libwebrtc</code>, <code>libScePosixForWebKit</code>, etc.) are deferred out of the
+active OS HLE denominator and reported transparently alongside it.</p>
 
 <h2><a name="devices">Chart 4: Shared Devices (<code>src/dev/</code>)</a></h2>
 <p>Auto-discovers every reusable peripheral chip under <code>src/dev/</code> (both 1-level <code>src/dev/&lt;chip&gt;/</code>
@@ -63,7 +65,10 @@ against live <code>xspe</code> <code>src/isa/</code>, <code>src/dev/</code> and 
 Every driver is categorized and marked <b>Active</b> (board in <code>src/sys/</code>), <b>Ready</b> (all required CPUs
 and tracked silicon chips already in <code>xspe</code>), <b>Missing chips</b>, or <b>MAME skeleton</b>.</p>
 
-<h2><a name="detail">The detail cell map</a></h2>
+<h2><a name="detail">The detail cell map &amp; badges</a></h2>
 <p><code>detail.svg</code> / <code>detail.png</code> (1600 px wide) shows every ISA group and OS HLE library at 1 cell
 per instruction or function, laid out with squarified treemaps and bottom-left packing. PNGs are rendered with
-<code>rsvg-convert</code> (and 64-colour reduced by GraphicsMagick <code>gm</code> when installed).</p>
+<code>rsvg-convert</code> (and 64-colour reduced by GraphicsMagick <code>gm</code> when installed). For incomplete ISAs,
+<code>isa/&lt;name&gt;.html</code> lists every instruction group and every remaining instruction name directly in HTML.
+Flat SVG badges (<code>badge-isas.svg</code>, <code>badge-machines.svg</code>, <code>badge-functions.svg</code>,
+<code>badge-mame.svg</code>) are generated beside the pages for README embedding.</p>
