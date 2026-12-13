@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""xspe's progress tracker: measured live from an xspe checkout, as clean flat SVG/PNG charts
-and plain paginated HTML pages (strictly < 16 KB each, no JS, no CSS, no inline SVG).
+"""xspe's progress tracker: measured live from an xspe checkout, rendered directly as plain
+paginated HTML (pure-HTML stacked bars, no JS, no CSS, no inline SVG, strictly < 16 KB per page)
+plus the optional detail cell map (detail.svg / detail.png), history line chart, and README badges.
 
     tools/gen-progress.py XSPE OUT [--history FILE] [--ref main] [--scratch DIR]
 
@@ -70,29 +71,16 @@ def main(argv=None):
     print('%-14s %6d/%-6d %6.2f%% (%d/%d sets)' % (
         'mame_drivers', md_d[0], md_d[1], render.pct(*md_d), md_s[0], md_s[1]))
 
-    # Write overview + 5 separated SVG charts + optional detail map
-    charts = {
-        'progress.svg': progress.overview_svg(data, stamp),
-        'isas.svg': progress.isas_svg(data, stamp),
-        'hosts.svg': progress.hosts_svg(data, stamp),
-        'systems.svg': progress.systems_svg(data, stamp),
-        'devices.svg': progress.devices_svg(data, stamp),
-        'mame.svg': progress.mame_svg(data, stamp),
-        'detail.svg': render.detail_svg(progress.panels(data), progress.detail_panels(data)),
-    }
-    for fname, content in charts.items():
-        write(os.path.join(a.out, fname), content)
+    # Optional deep-dive treemap cell map (overview & 5 category charts render directly as pure HTML)
+    detail_svg_path = os.path.join(a.out, 'detail.svg')
+    write(detail_svg_path, render.detail_svg(progress.panels(data), progress.detail_panels(data)))
 
     note = ''
     try:
-        have_png = png(os.path.join(a.out, 'progress.svg')) is not None
-        if have_png:
-            for fname in charts:
-                if fname != 'progress.svg':
-                    png(os.path.join(a.out, fname))
-        else:
+        have_png = png(detail_svg_path) is not None
+        if not have_png:
             note = 'no rsvg-convert where the site was made'
-            print('gen-progress: no rsvg-convert, no PNG: the pages show the SVGs', file=sys.stderr)
+            print('gen-progress: no rsvg-convert, no PNG for detail/history maps', file=sys.stderr)
     except (OSError, subprocess.CalledProcessError) as e:
         have_png, note = False, 'rsvg-convert failed (%s)' % e
         print('gen-progress: %s' % note, file=sys.stderr)
@@ -100,7 +88,7 @@ def main(argv=None):
     write(os.path.join(a.out, 'progress.json'),
           json.dumps(progress.export_json_data(data, stamp), indent=1, sort_keys=True) + '\n')
 
-    # Badges (kept for external links / README compatibility)
+    # Compact SVG badges for external links / READMEs
     for key, label in (('isas', 'ISAs'), ('machines', 'components'), ('functions', 'OS HLE')):
         d, t = data['totals'][key]
         write(os.path.join(a.out, 'badge-%s.svg' % key),
@@ -110,7 +98,7 @@ def main(argv=None):
           render.badge('MAME ready', '%.1f%% (%d/%d)' % (render.pct(mr_d, mr_t), mr_d, mr_t),
                        render.pct(mr_d, mr_t)))
 
-    # Plain paginated HTML pages (every single page strictly < 16 KB)
+    # Pure plain paginated HTML pages (every single page strictly < 16 KB, charts inline in HTML)
     comp = {c['key']: c['label'] for c in rules.COMPONENTS}
     write(os.path.join(a.out, 'index.html'), pages.index(data, stamp, have_png, note))
     for fname, text in pages.isas_pages(data, stamp, have_png).items():
