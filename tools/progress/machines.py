@@ -1,13 +1,40 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The machines' half of the progress map: each machine's components, and the known OS functions of
-the systems that have a committed table of them (about.html). rules.py holds the lists."""
+"""The machines' half of the progress map: each machine's components, category, real end-to-end
+maturity tier (multi-host native recomp, x86 native recomp, active interpreter, bring-up/partial,
+or skeleton), OS layers (src/os/), and the known OS functions of systems with a committed table.
+Supports both 1-level (src/sys/<board>/) and 2-level (src/sys/<family>/<board>/) layouts."""
 
 import hashlib
+import os
 import re
 
+import devices
+import scan
 import sexp
 from sexp import Str, symbol
-import scan
+
+SYSTEM_CATEGORIES = (
+    ('console', 'Home Consoles'),
+    ('handheld', 'Handhelds'),
+    ('arcade', 'Arcade'),
+    ('computer', 'Home Computers & PCs'),
+    ('mainframe', 'Mainframes'),
+    ('os_vm', 'OS Layers, VMs & DSPs'),
+)
+
+MATURITY_TIERS = (
+    ('native_multi', 'Multi-host native recomp'),
+    ('native_x86', 'x86 native recomp'),
+    ('active_interp', 'Active interpreter'),
+    ('partial', 'Bring-up / headless'),
+    ('skeleton', 'Skeleton'),
+)
+
+_CALL_RE = re.compile(r'\(\s*([A-Za-z_!$%&*+./:<=>?@^~-][A-Za-z0-9_!$%&*+./:<=>?@^~-]*)')
+_DEF_RE = re.compile(r'\(\s*(?:defun|defmacro)\s+([A-Za-z_!$%&*+./:<=>?@^~-][A-Za-z0-9_!$%&*+./:<=>?@^~-]*)', re.I)
+_LINE_COMMENT_RE = re.compile(r';[^\n]*')
+_REC_PAIR_RE = re.compile(r'^([a-z0-9]+?)(x86|a64|i386|ppc|rv64)(?:m)?\.lisp$')
+_REC_CORE = {'emit', 'gen', 'space', 'vec'}
 
 
 def cmake_commands(text):
@@ -44,51 +71,164 @@ def machine_sets(text):
 
 
 def areas_of(text):
-    """the areas (sys/..., dev/...) a machine.cmake names"""
-    return sorted(set(re.findall(r'(?<![\w/])((?:sys|dev)/[A-Za-z0-9_/]+)', text)))
+    """the areas (sys/..., dev/..., os/...) a machine.cmake names"""
+    return sorted(set(re.findall(r'(?<![\w/])((?:sys|dev|os)/[A-Za-z0-9_/]+)', text)))
+
+
+def _file_calls(tree, path):
+    """cached fast scan of call-position heads and defun/defmacro names in PATH (skips gen/ data tables)"""
+    cache = getattr(tree, '_call_cache', None)
+    if cache is None:
+        cache = tree._call_cache = {}
+    res = cache.get(path)
+    if res is not None:
+        return res
+    # Huge generated tables (gen/nids.lisp, gen/ifaces.lisp) hold data declarations, not runtime calls
+    norm = path.replace('\\', '/')
+    if '/gen/' in norm:
+        res = (set(), set())
+        cache[path] = res
+        return res
+    text = _LINE_COMMENT_RE.sub('', tree.text(path))
+    calls = {symbol(m.lower()) for m in _CALL_RE.findall(text)}
+    defined = {symbol(m.lower()) for m in _DEF_RE.findall(text)}
+    calls.discard(None)
+    defined.discard(None)
+    res = (calls, defined)
+    cache[path] = res
+    return res
 
 
 def _calls(tree, files):
     """the symbols in call position, and the names defined by DEFUN/DEFMACRO, in FILES"""
     calls, defined = set(), set()
     for p in files:
-        for f in sexp.walk(tree.forms(p)):
-            if f and isinstance(f[0], str) and not isinstance(f[0], Str):
-                calls.add(symbol(f[0]))
-                if f[0] in ('defun', 'defmacro') and len(f) > 1 and symbol(f[1]):
-                    defined.add(symbol(f[1]))
+        c, d = _file_calls(tree, p)
+        calls |= c
+        defined |= d
     return calls, defined
 
 
-def measure_machine(tree, name, rules, isa_kinds):
-    """one machine: its components {key: bool}, whether it is a skeleton, the shared areas it uses"""
+def _rec_hosts_map(tree):
+    """{guest_isa: sorted [host_isa]} discovered live from src/rec/"""
+    rec_dir = os.path.join(tree.root, 'src', 'rec')
+    if not os.path.isdir(rec_dir):
+        return {}
+    out = {}
+    for fn in os.listdir(rec_dir):
+        m = _REC_PAIR_RE.match(fn)
+        if m and m.group(1) not in _REC_CORE:
+            out.setdefault(m.group(1), set()).add(m.group(2))
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def _infer_category(name, mc_text, guests):
+    """infer a machine's category from its name, machine.cmake header comment, and guest ISAs"""
+    short = name.split('/')[-1]
+    hdr = ' '.join(l.lstrip('# ').strip() for l in mc_text.splitlines()[:8]
+                   if l.strip().startswith('#') and 'SPDX' not in l).lower()
+    if short in ('gb', 'gbc', 'gba', 'nds', 'ctr', 'psp', 'vita', 'ngage', 'wswan', 'ngp', 'lynx') or 'handheld' in hdr:
+        return 'handheld'
+    if short in ('cdc1604', 'cdc3300', 'cdc3600', 'cdc6600', 'cy18', 'cy175', 'cy180', 'cy205', 'cy865') or \
+            any(g in ('cdc12', 'cdc16', 'cdc48', 'cdc60', 'cy180', 'cy200') for g in guests):
+        return 'mainframe'
+    if 'arcade' in hdr or short in ('neogeo', 'cps1', 'cps2', 'cps3', 'midway8080', 'pacman', 'galaxian',
+                                    'segas16', 'williams', 'dkong', 'taitof2', 'toaplan1', 'cave'):
+        return 'arcade'
+    if short in ('android', 'arm64', 'ios', 'win32', 'adsp', 'cdsp', 'cbc', 'flash', 'jvm', 'subleq') or \
+            name.startswith('android/') or any(w in hdr for w in ('virtual machine', 'bytecode', 'snapdragon', 'el0 hle', 'pe32+')):
+        return 'os_vm'
+    if any(w in hdr for w in ('home computer', 'personal computer', 'microcomputer', 'workstation', 'quadra',
+                              'amiga', 'atari st', 'commodore 64', 'generic pc', 'fm towns', 'spectrum',
+                              'color computer', 'mc-10', 'bbc micro', 'apple ii', 'amstrad cpc', 'ti-99', 'msx')) or \
+            short in ('c64', 'amiga', 'st', 'quadra800', 'towns', 'q35', 'msx1', 'zxspec', 'cpc', 'apple2',
+                      'bbcmicro', 'atari800', 'coco', 'mc10', 'ti99'):
+        return 'computer'
+    return 'console'
+
+
+def _maturity_tier(skeleton, comps, rec_hosts):
+    """honest end-to-end maturity tier derived purely from xspe's build/code signals"""
+    if skeleton:
+        return 'skeleton'
+    has_io = bool(comps.get('loader')) and (bool(comps.get('video')) or bool(comps.get('audio')))
+    if rec_hosts:
+        if len(rec_hosts) >= 2 and 'a64' in rec_hosts and comps.get('video'):
+            return 'native_multi'
+        return 'native_x86'
+    if has_io:
+        return 'active_interp'
+    return 'partial'
+
+
+def _dynamic_dev_areas(tree):
+    """dynamic dev/<chip> sets by functional category from src/dev/"""
+    by_cat = {'audio': set(), 'video': set(), 'storage': set()}
+    for d in devices.discover(tree):
+        if d['category'] in by_cat:
+            by_cat[d['category']].add(d['area'])
+            by_cat[d['category']].add('dev/' + d['id'])
+    return by_cat
+
+
+def measure_machine(tree, name, rules, isa_kinds, dev_areas=None, rec_map=None):
+    """one machine (1-level or 2-level): its components, category, maturity tier, rec hosts, shared areas"""
     base = 'src/sys/' + name
     text = tree.text(base + '/machine.cmake')
     skeleton = is_skeleton(text)
     comps = {c['key']: False for c in rules.COMPONENTS}
-    out = {'skeleton': skeleton, 'components': comps, 'areas': areas_of(text), 'guests': []}
+    areas = areas_of(text)
+    sets = machine_sets(text)
+    os_layers = sets.get('XSPE_MACHINE_OS', [])
+    for ol in os_layers:
+        if ('os/' + ol) not in areas:
+            areas.append('os/' + ol)
+    areas = sorted(set(areas))
+    guests = sets.get('XSPE_GUESTS', [])
+    rec_guests = sets.get('XSPE_MACHINE_REC', [])
+    rec_map = rec_map if rec_map is not None else _rec_hosts_map(tree)
+    rec_hosts = sorted(set().union(*(rec_map.get(g, ()) for g in rec_guests))) if rec_guests else []
+    category = _infer_category(name, text, guests)
+
+    out = {
+        'skeleton': skeleton,
+        'components': comps,
+        'areas': areas,
+        'guests': guests,
+        'os_layers': os_layers,
+        'rec_guests': rec_guests,
+        'rec_hosts': rec_hosts,
+        'category': category,
+        'tier': 'skeleton',
+    }
     if skeleton:
         return out
-    sets = machine_sets(text)
-    guests = sets.get('XSPE_GUESTS', [])
-    out['guests'] = guests
+
     files = list(tree.files(base))
-    for a in out['areas']:
+    for a in areas:
         if a != 'sys/' + name and tree.exists('src/' + a):
             files += tree.files('src/' + a)
     calls, defined = _calls(tree, files)
-    paths = [p.split('/', 2)[2] for p in files]
+    paths = [p.split('/', 2)[2] for p in files if p.count('/') >= 2]
+    dev_areas = dev_areas if dev_areas is not None else _dynamic_dev_areas(tree)
+
     for c in rules.COMPONENTS:
+        key = c['key']
         hit = False
         for v in c.get('cmake', []):
             hit |= bool(sets.get(v))
+        if key == 'os' and os_layers:
+            hit = True
         hit |= any(isa_kinds.get(g) in c.get('guest_kinds', ()) for g in guests)
         for pre in c.get('calls', []):
             hit |= any(s == pre or (pre.endswith('-') and s.startswith(pre)) for s in calls)
         hit |= any(d in defined for d in c.get('defines', []))
-        hit |= any(a in out['areas'] for a in c.get('areas', []))
+        allowed_areas = set(c.get('areas', ())) | dev_areas.get(key, set())
+        hit |= any(a in allowed_areas for a in areas)
         hit |= any(scan._match(p, c.get('paths', [])) for p in paths)
-        comps[c['key']] = hit
+        comps[key] = hit
+
+    out['tier'] = _maturity_tier(skeleton, comps, rec_hosts)
     return out
 
 
@@ -121,8 +261,7 @@ def _forms(tree, files, heads):
 
 
 def _group(spec, f, key):
-    """the group (a detail map's tile) of one table entry: spec's 'group', an argument index, a plist key,
-    'prefix' (a kernel name's leading capitalized word, Ke of KeBugCheck) or a fixed string"""
+    """the group (a detail map's tile) of one table entry"""
     g = spec.get('group')
     if g is None:
         return spec.get('fixed', '')
@@ -139,8 +278,7 @@ def _group(spec, f, key):
 
 
 def table_entries(tree, spec):
-    """the universe of one function table: [(key, links, group)], links the names an implementation may
-    give, group the detail map's tile of the entry"""
+    """the universe of one function table: [(key, links, group)]"""
     kind = spec.get('kind', 'def')
     out = []
     if kind == 'def':
@@ -178,7 +316,6 @@ def table_entries(tree, spec):
                         key = str(key) if isinstance(key, Str) else symbol(key)
                         out.append((key, {key}, _group(spec, item, key)))
     elif kind == 'library':
-        # (def "library" ("NID" "name"-or-nil) ...): linked by NID (an implementation's names are hashed)
         for f in _forms(tree, spec['files'], spec.get('def_', spec.get('def'))):
             if len(f) < 2 or not isinstance(f[1], Str):
                 continue
@@ -187,7 +324,6 @@ def table_entries(tree, spec):
                     name = e[1] if len(e) > 1 and isinstance(e[1], Str) else None
                     out.append(('%s %s' % (f[1], name or e[0]), {str(e[0])}, str(f[1])))
     elif kind == 'module':
-        # (def "module" "name" ...)
         for f in _forms(tree, spec['files'], spec.get('def_', spec.get('def'))):
             if len(f) < 2 or not isinstance(f[1], Str):
                 continue
@@ -195,7 +331,6 @@ def table_entries(tree, spec):
                 if isinstance(e, Str):
                     out.append(('%s %s' % (f[1], e), {str(e)}, str(f[1])))
     elif kind == 'numbered':
-        # (def (number "name") ...)
         for f in _forms(tree, spec['files'], spec.get('def_', spec.get('def'))):
             for e in f[1:]:
                 if isinstance(e, list) and len(e) > 1 and isinstance(e[1], Str):
@@ -219,14 +354,11 @@ def implemented(tree, spec):
                 k = f[arg]
                 out.add(str(k) if isinstance(k, Str) else symbol(k))
         elif kind == 'service':
-            # (defservice prefix "Interface" (command body...) ...)
             if len(f) > 3 and isinstance(f[2], Str):
                 for c in f[3:]:
                     if isinstance(c, list) and c and symbol(c[0]):
                         out.add((str(f[2]), symbol(c[0])))
         elif kind == 'strings':
-            # the strings at spec's 'args' (an index, a list of them, or 'rest' from 'from'), a list's
-            # strings included: (defhle "lib" "name" ...), (defpthread ("sce" "posix") ...)
             if spec.get('args') == 'rest':
                 items = f[spec.get('from', 1):]
             else:
@@ -237,11 +369,9 @@ def implemented(tree, spec):
                     if isinstance(x, Str):
                         x = str(x)
                         if spec.get('nid'):
-                            # "#" and eleven characters is the NID itself (src/sys/orbis/hle/hle.lisp)
                             x = x[1:] if len(x) == 12 and x[0] == '#' else orbis_nid(x)
                         out.add(x)
         elif kind == 'iface-cmd':
-            # (def "Interface" command-or-id ...)
             if len(f) > 2 and isinstance(f[1], Str):
                 n = _num(f[2])
                 out.add((str(f[1]), n if n is not None else symbol(f[2])))
@@ -264,7 +394,7 @@ def measure_functions(tree, tables):
     out = []
     for t in tables:
         if t.get('source') and not tree.exists(t['source']):
-            continue    # a table this tree has not got yet (an older commit's): not counted
+            continue
         entries = table_entries(tree, t['table'])
         impl = set()
         for spec in t['impl']:
@@ -275,19 +405,45 @@ def measure_functions(tree, tables):
     return out
 
 
+def discover_os_layers(tree, machines_map):
+    """discover ISA-parametric OS layers under src/os/<os>/"""
+    out = {}
+    for name in tree.dirs('src/os'):
+        rel = 'src/os/' + name
+        files = tree.files(rel)
+        used_by = sorted(m for m, v in machines_map.items()
+                         if name in v.get('os_layers', ()) or ('os/' + name) in v.get('areas', ()))
+        out[name] = {'files': len(files), 'used_by': used_by}
+    return out
+
+
 def measure_machines(tree, rules, isa_kinds):
-    """every directory of src/sys: a machine (it has a machine.cmake) or a shared area"""
+    """every machine of src/sys (both 1-level src/sys/<board>/ and 2-level src/sys/<family>/<board>/),
+    shared areas, and OS function tables"""
     machines, shared = {}, {}
-    names = tree.dirs('src/sys')
-    for n in names:
-        if tree.exists('src/sys/%s/machine.cmake' % n):
-            machines[n] = measure_machine(tree, n, rules, isa_kinds)
-    for n in names:
-        if n not in machines:
-            shared[n] = {'shared_by': sorted(m for m, v in machines.items() if 'sys/' + n in v['areas'])}
+    dev_areas = _dynamic_dev_areas(tree)
+    rec_map = _rec_hosts_map(tree)
+    family_dirs = set()
+
+    for first in tree.dirs('src/sys'):
+        if tree.exists('src/sys/%s/machine.cmake' % first):
+            machines[first] = measure_machine(tree, first, rules, isa_kinds, dev_areas, rec_map)
+        else:
+            subs = [s for s in tree.dirs('src/sys/' + first)
+                    if tree.exists('src/sys/%s/%s/machine.cmake' % (first, s))]
+            if subs:
+                family_dirs.add(first)
+                for s in subs:
+                    key = first + '/' + s
+                    machines[key] = measure_machine(tree, key, rules, isa_kinds, dev_areas, rec_map)
+
+    for first in tree.dirs('src/sys'):
+        if first not in machines and first not in family_dirs:
+            shared[first] = {'shared_by': sorted(m for m, v in machines.items() if 'sys/' + first in v['areas'])}
+
     functions = {}
     for system, tables in rules.FUNCTIONS.items():
-        if tree.exists('src/sys/' + system):
+        if tree.exists('src/sys/' + system) or tree.exists('src/os/' + system):
             m = measure_functions(tree, tables)
             if m:
                 functions[system] = m

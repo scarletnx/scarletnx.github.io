@@ -494,12 +494,76 @@ many = [dict(pts[0], date='2026-%02d-%02d' % (1 + i // 28, 1 + i % 28)) for i in
 check('history page small', len(pages.history(many, True)) < 16 * 1024, True)
 shutil.rmtree(root)
 
+import devices as devices_mod
+import hosts as hosts_mod
 import mame as mame_mod
+import progress as progress_mod
 
-# ---- MAME oracle coverage: live src/isa, src/dev, 1-level & 2-level active src/sys (skeletons excluded)
+# ---- Generic ISA auto-discovery (def* macro, -refused, def*enc, and dispatch)
+aroot = tree({
+    'src/isa/foo/files.cmake': '',
+    'src/isa/foo/sem.lisp': '(deffoo add 1) (deffoo sub 2) (deffoo mul 3) (deffoo-refused bad 4)\n',
+    'src/isa/bar/files.cmake': '',
+    'src/isa/bar/gen/opcodes.lisp': '(defbarenc a "0") (defbarenc b "1") (defbarenc c "2")\n',
+    'src/isa/bar/sem.lisp': '(defbar a 1) (defbar b 2)\n',
+    'src/isa/baz/files.cmake': '',
+    'src/isa/baz/exec.lisp': '(defun baz-step (c op) (case op (#x00 1) (#x01 2) (#xFF (raise :not-described))))\n',
+})
+ares = scan.measure_isas(scan.Tree(aroot), {})
+check('auto def* + refused', (len(ares['foo']['done']), len(ares['foo']['forms'])), (3, 4))
+check('auto def*enc + sem', (len(ares['bar']['done']), len(ares['bar']['forms'])), (2, 3))
+check('auto dispatch', (len(ares['baz']['done']), len(ares['baz']['forms'])), (2, 3))
+shutil.rmtree(aroot)
+
+# ---- Hosts (4 layers), 1+2-level src/dev categories, 2-level src/sys + src/os
+hroot = tree({
+    'src/isa/x86/cpuhost.cmake': '# x86\n',
+    'src/isa/x86/sem.lisp': '(defx86 nop)\n',
+    'src/isa/a64/cpuhost.cmake': '# a64\n',
+    'src/isa/a64/sem.lisp': '(defa64 nop)\n',
+    'src/isel/x86.lisp': '(define-isel-host :x86)\n',
+    'src/isel/x86vec.lisp': '(defun v () 0)\n',
+    'src/isel/a64.lisp': '(define-isel-host :a64)\n',
+    'src/rec/emitx86.lisp': '(defun e () 0)\n',
+    'src/rec/genx86.lisp': '(defun g () 0)\n',
+    'src/rec/ppcx86.lisp': '(defun p () 0)\n',
+    'src/rec/emita64.lisp': '(defun e () 0)\n',
+    'src/rec/ppca64.lisp': '(defun p () 0)\n',
+    'tools/ctil/resolute/unix/unix.c': 'int x;\n',
+    'tools/ctil/resolute/android/app.c': 'int y;\n',
+    'src/files.cmake': 'set_property(CACHE XSPE_GPU PROPERTY STRINGS vk adreno agx)\n'
+                       'if(XSPE_GPU STREQUAL "agx")\n  message(FATAL_ERROR "refused")\nendif()\n'
+                       'if(XSPE_GPU MATCHES "^(vk|adreno)$")\n  set(XSPE_GPU_HAS_RASTER ON)\nendif()\n',
+    'src/dev/ay8910/ay8910.lisp': ';;;; ay8910.lisp - PSG sound chip\n',
+    'src/dev/crypto/tsec/tsec.lisp': ';;;; tsec.lisp - security engine\n',
+    'src/dev/soc/tegra/apbdma.lisp': ';;;; apbdma.lisp - Tegra APB DMA\n',
+    'src/os/android/main.lisp': '(defun os () 0)\n',
+    'src/sys/android/arm64/machine.cmake': 'set(XSPE_GUESTS a64)\nset(XSPE_MACHINE_OS android)\n',
+    'src/sys/android/arm64/main.lisp': '(defun machine-boot () (present-show))\n',
+})
+ht = scan.Tree(hroot)
+hd = hosts_mod.measure(ht)
+check('hosts rec count', hd['totals']['rec'], [2, 2])
+check('hosts os count', hd['totals']['os'], [2, 2])
+check('hosts present count', hd['totals']['present'], [2, 3])
+dd = devices_mod.measure(ht)
+check('devices 1+2 level categories', (dd['total'], dd['counts']['audio'], dd['counts']['crypto'], dd['counts']['soc']),
+      (3, 1, 1, 1))
+ms2, _, _ = machines.measure_machines(ht, Rules, {'a64': 'cpu', 'x86': 'cpu'})
+check('2-level sys machine found', 'android/arm64' in ms2 and ms2['android/arm64']['components']['os'], True)
+os2 = machines.discover_os_layers(ht, ms2)
+check('os layer found', 'android' in os2 and os2['android']['used_by'], ['android/arm64'])
+shutil.rmtree(hroot)
+
+# ---- Full 40k+ MAME oracle catalog cross-link + paginated pages (< 16 KB each)
 mroot = tree({
+    'src/isa/z80/sem.lisp': '(x)\n',
+    'src/isa/m68k/sem.lisp': '(x)\n',
     'src/isa/m6809/sem.lisp': '(x)\n',
     'src/isa/voodoo/sem.lisp': '(x)\n',
+    'src/dev/ay8910/ay8910.lisp': '(x)\n',
+    'src/dev/i8255/i8255.lisp': '(x)\n',
+    'src/dev/tms9918/tms9918.lisp': '(x)\n',
     'src/dev/pokey/pokey.lisp': '(x)\n',
     'src/sys/msx1/machine.cmake': 'set(XSPE_MACHINE_CPU z80)\n',
     'src/sys/msx1/main.lisp': '(defun boot () 0)\n',
@@ -508,16 +572,13 @@ mroot = tree({
     'src/sys/snes/machine.cmake': 'set(XSPE_MACHINE_CPU m6502)\n',  # skeleton (no .lisp)
 })
 mdata = mame_mod.measure(scan.Tree(mroot))
-check('mame cpu hit', any(x['id'] == 'm6809' and x['done'] for x in mdata['cpus']), True)
-check('mame dev hit', any(x['id'] == 'pokey' and x['done'] for x in mdata['devs']), True)
-check('mame dev voodoo isa hit', any(x['id'] == 'voodoo' and x['done'] for x in mdata['devs']), True)
-check('mame 1-level board hit', any(x['id'] == 'msx1' and x['done'] for x in mdata['boards']), True)
-check('mame 2-level board hit', any(x['id'] == 'atari800' and x['done'] for x in mdata['boards']), True)
-check('mame skeleton excluded', any(x['id'] == 'snes' and not x['done'] for x in mdata['boards']), True)
-check('mame svg renders', '<svg' in render.svg(mame_mod.panels(mdata)), True)
-mpage = pages.mame_page({'mame': mdata}, 'abc1234 2026-12-12', True)
-check('mame page small', len(mpage.encode('utf-8')) < 16 * 1024, True)
-check('mame page has m6809', '<code>m6809</code>' in mpage, True)
+check('mame 40k+ sets loaded', mdata['totals']['sets'][1] > 40000, True)
+check('mame 1+2 level active hit', mdata['status_drivers']['active'] >= 2, True)
+check('mame ready drivers positive', mdata['status_drivers']['ready'] > 0, True)
+check('mame svg renders', '<svg' in progress_mod.mame_svg({'mame': mdata}, 'abc1234'), True)
+mpages = pages.mame_pages({'mame': mdata}, 'abc1234 2026-12-13', True)
+check('mame pages all < 16KB', all(len(v.encode('utf-8')) < 16 * 1024 for v in mpages.values()), True)
+check('mame index has 43616', str(mdata['totals']['sets'][1]) in mpages['mame.html'], True)
 shutil.rmtree(mroot)
 
 print('OK' if not bad else '%d failed' % bad)
