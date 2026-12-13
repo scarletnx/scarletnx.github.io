@@ -74,6 +74,7 @@ jobs:
           sparse-checkout: |
             src
             tests/golden
+            tools/ctil/resolute
       # the progress map's history (one point a day of xspe's main): the days measured before, for this version of
       # the tool; a new key each run so the cache follows the days, restored from the newest of the same tool
       - uses: actions/cache@v4

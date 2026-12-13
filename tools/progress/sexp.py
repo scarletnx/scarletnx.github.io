@@ -15,7 +15,24 @@ class Str(str):
     """a string literal of the Lisp, distinct from a symbol"""
 
 
-_TOKEN = re.compile(r'''
+# Fast single-pass tokenizer (no whitespace tokens emitted). Order matters: line comments, strings,
+# char literals, multi-char reader macros, bar-escaped symbols, then general atoms.
+_FAST_TOK = re.compile(
+    r';[^\n]*'
+    r'|#\('
+    r'|\('
+    r'|\)'
+    r'|"(?:[^"\\]|\\.)*"'
+    r'|#\\(?:[A-Za-z][A-Za-z0-9_-]+|.)'
+    r'|,@|#\'|[`\',]'
+    r'|#[+-]'
+    r'|#\.'
+    r'|\|[^|]*\|'
+    r'|[^\s()";\'`,|]+(?:\|[^|]*\|[^\s()";\'`,|]*)*',
+    re.S,
+)
+
+_BLOCK_TOK = re.compile(r'''
     (?P<ws>\s+)
   | (?P<line>;[^\n]*)
   | (?P<block>\#\|)
@@ -30,6 +47,7 @@ _TOKEN = re.compile(r'''
   | (?P<atom>[^\s()";'`,|]+(?:\|[^|]*\|[^\s()";'`,|]*)*)
 ''', re.X | re.S)
 
+_UNESCAPE = re.compile(r'\\(.)')
 _QUOTES = {"'": 'quote', '`': 'quasi', ',': 'unquote', ',@': 'splice', "#'": 'function'}
 
 
@@ -50,17 +68,18 @@ def _skip_block(text, pos):
     return pos
 
 
-def read(text):
-    """every top-level form of TEXT, as a list; a form the text leaves open is closed at the end"""
+def _read_with_blocks(text):
+    """fallback reader when TEXT contains #| ... |# block comments"""
     stack = [[]]
-    pending = [[]]   # per level: the prefixes (quote kinds, feature markers) waiting for their form
+    pending = [[]]
     pos, n = 0, len(text)
 
     def push(x):
-        while pending[-1]:
-            p = pending[-1].pop()
+        pend = pending[-1]
+        while pend:
+            p = pend.pop()
             if p == 'feature-test':
-                pending[-1].append('feature-body')
+                pend.append('feature-body')
                 return
             if p == 'feature-body':
                 continue
@@ -68,7 +87,7 @@ def read(text):
         stack[-1].append(x)
 
     while pos < n:
-        m = _TOKEN.match(text, pos)
+        m = _BLOCK_TOK.match(text, pos)
         if not m:
             pos += 1
             continue
@@ -87,11 +106,11 @@ def read(text):
                 pending.pop()
                 push(x)
         elif kind == 'str':
-            push(Str(re.sub(r'\\(.)', r'\1', m.group()[1:-1])))
+            raw = m.group()[1:-1]
+            push(Str(_UNESCAPE.sub(r'\1', raw) if '\\' in raw else raw))
         elif kind == 'quote':
             pending[-1].append(m.group())
         elif kind == 'feat':
-            # #+test form: the test is read first and dropped, then the form is kept
             pending[-1].append('feature-test')
         elif kind == 'dot':
             continue
@@ -106,18 +125,124 @@ def read(text):
     return stack[0]
 
 
+def read(text):
+    """every top-level form of TEXT, as a list; a form the text leaves open is closed at the end"""
+    if '#|' in text:
+        return _read_with_blocks(text)
+    stack = [[]]
+    pending = [[]]
+    cur = stack[0]
+    cur_p = pending[0]
+    quotes = _QUOTES
+    unescape = _UNESCAPE.sub
+    str_cls = Str
+
+    for tok in _FAST_TOK.findall(text):
+        c = tok[0]
+        if c == ';':
+            continue
+        if c == '(' or tok == '#(':
+            cur = []
+            cur_p = []
+            stack.append(cur)
+            pending.append(cur_p)
+            continue
+        if c == ')':
+            if len(stack) > 1:
+                x = stack.pop()
+                pending.pop()
+                cur = stack[-1]
+                cur_p = pending[-1]
+                if not cur_p:
+                    cur.append(x)
+                else:
+                    skip = False
+                    while cur_p:
+                        p = cur_p.pop()
+                        if p == 'feature-test':
+                            cur_p.append('feature-body')
+                            skip = True
+                            break
+                        if p == 'feature-body':
+                            continue
+                        x = [quotes[p], x] if p in quotes else x
+                    if not skip:
+                        cur.append(x)
+            continue
+        if c == '"':
+            raw = tok[1:-1]
+            x = str_cls(unescape(r'\1', raw) if '\\' in raw else raw)
+        elif c in ("'", '`', ','):
+            cur_p.append(tok)
+            continue
+        elif c == '#':
+            if tok == "#'":
+                cur_p.append(tok)
+                continue
+            if tok == '#+' or tok == '#-':
+                cur_p.append('feature-test')
+                continue
+            if tok == '#.':
+                continue
+            if len(tok) >= 2 and tok[1] == '\\':
+                x = tok
+            else:
+                x = tok.lower()
+        elif c == '|':
+            x = tok[1:-1]
+        else:
+            x = tok.lower()
+        if not cur_p:
+            cur.append(x)
+        else:
+            skip = False
+            while cur_p:
+                p = cur_p.pop()
+                if p == 'feature-test':
+                    cur_p.append('feature-body')
+                    skip = True
+                    break
+                if p == 'feature-body':
+                    continue
+                x = [quotes[p], x] if p in quotes else x
+            if not skip:
+                cur.append(x)
+
+    while len(stack) > 1:
+        x = stack.pop()
+        pending.pop()
+        cur = stack[-1]
+        cur_p = pending[-1]
+        if not cur_p:
+            cur.append(x)
+        else:
+            skip = False
+            while cur_p:
+                p = cur_p.pop()
+                if p == 'feature-test':
+                    cur_p.append('feature-body')
+                    skip = True
+                    break
+                if p == 'feature-body':
+                    continue
+                x = [quotes[p], x] if p in quotes else x
+            if not skip:
+                cur.append(x)
+    return stack[0]
+
+
 def walk(forms):
     """each list in FORMS, at any depth, outermost first"""
     todo = list(reversed(forms))
     while todo:
         x = todo.pop()
-        if isinstance(x, list):
+        if type(x) is list:
             yield x
             todo.extend(reversed(x))
 
 
 def symbol(x):
     """X as a plain symbol without its package prefix, or None when X is not a symbol"""
-    if isinstance(x, str) and not isinstance(x, Str):
+    if type(x) is str:
         return x.rsplit(':', 1)[-1] if ':' in x[1:] else x
     return None

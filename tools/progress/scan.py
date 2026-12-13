@@ -341,12 +341,198 @@ def measure_isa(tree, name, rule):
     return {'forms': forms, 'done': done, 'groups': groups}
 
 
+_NON_INSN_DEFS = {
+    'defun', 'defmacro', 'defvar', 'defparameter', 'defconstant', 'defstruct', 'defpackage',
+    'defisa', 'defregs', 'defbus', 'defmem', 'defcontrol', 'defexceptions', 'defcall',
+    'defmodel', 'deftest', 'defhost', 'defclass', 'defmethod', 'defgeneric', 'deftype',
+    'defsetf', 'define-model-family', 'define-decoder', 'define-executor',
+    'define-index-executor', 'define-compiler-macro', 'define-symbol-macro',
+    'define-condition', 'define-setf-expander', 'define-modify-macro',
+    'defenum', 'defbitfield', 'defconst', 'defglobal', 'defstruct-packed',
+}
+_SKIP_HEAD_RE = re.compile(
+    r'^(?:define-.+-(?:model|cpu|isa|state|bus|regs?|flags?|test|table|field|format|group)s?'
+    r'|def.*-(?:model|reg|regs|field|flag|state|bus|table|const|type|struct|helper|macro)s?)$'
+)
+_REFUSED_HEAD_RE = re.compile(r'(?:-refused|-todo|-stub|-unimpl|-absent|-gap)$')
+_NUM_TOK_RE = re.compile(r'^(?:#x[0-9a-f]+|#o[0-7]+|#b[01]+|\d+)$')
+
+
+def auto_kind(tree, name):
+    """infer an ISA's kind (cpu, gpu, dsp, vm, api) from its README title and package/state header"""
+    base = 'src/isa/' + name
+    readme_first = (tree.text(base + '/README.md').splitlines()[:2])
+    pkg_first = (tree.text(base + '/package.lisp').splitlines()[:3])
+    text = (' '.join(readme_first + pkg_first) + ' ' + name).lower()
+    if any(w in text for w in ('tensor processing', 'systolic', 'digital signal', ' dsp ', 'dsp\n', 'dsp,')) or name == 'tpu':
+        return 'dsp'
+    if any(w in text for w in ('shader isa', 'gpu', 'graphics processor', 'rasterizer', '2d engine', '3d engine')):
+        return 'gpu'
+    if any(w in text for w in ('bytecode', 'virtual machine', 'esoteric', 'brainfuck', 'malbolge')) or name in ('bf', 'malbolge'):
+        return 'vm'
+    if any(w in text for w in ('graphics api', 'command buffer', 'shader ir')):
+        return 'api'
+    return 'cpu'
+
+
+def auto_measure_isa(tree, name):
+    """generic AST discovery for an ISA without a hand-written entry in rules.py:
+    1) DEF*ENC encoding tables paired with DEF* semantics or compile-time executors;
+    2) self-defining DEF* instruction macros (with -refused/-todo/:unread/:absent grey);
+    3) direct opcode dispatch (case/ecase/cond in exec.lisp/sem.lisp, or documented sem defuns)."""
+    base = 'src/isa/' + name
+    files = tree.files(base, tree.loaded(base))
+    head_forms = {}
+    for p in files:
+        for f in sexp.walk(tree.forms(p)):
+            if not f or type(f[0]) is not str:
+                continue
+            h = symbol(f[0])
+            if not h or not h.startswith('def') or h in _NON_INSN_DEFS or _SKIP_HEAD_RE.match(h):
+                continue
+            if len(f) < 2:
+                continue
+            a1 = f[1]
+            if isinstance(a1, list) and a1 and a1[0] in ('unquote', 'splice', 'quasi'):
+                continue
+            head_forms.setdefault(h, []).append((p, f))
+
+    # Strategy A: DEF*ENC table + matching semantics
+    enc_heads = [h for h in sorted(head_forms) if h.endswith('enc') and len(head_forms[h]) >= 3]
+    if enc_heads:
+        forms, done, groups = [], set(), {}
+        stems = [h[:-3] for h in enc_heads]
+        sem_heads = [h for h in sorted(head_forms) if h not in enc_heads and not _REFUSED_HEAD_RE.search(h)
+                     and any(h == st or h.startswith(st + '-') for st in stems)]
+        for h in enc_heads:
+            for p, f in head_forms[h]:
+                nm = str(f[1]) if isinstance(f[1], Str) else symbol(f[1])
+                if nm and nm not in groups:
+                    forms.append(nm)
+                    groups[nm] = os.path.splitext(os.path.basename(p))[0]
+        if sem_heads:
+            for h in sem_heads:
+                for p, f in head_forms[h]:
+                    nm = str(f[1]) if isinstance(f[1], Str) else symbol(f[1])
+                    if nm in groups:
+                        done.add(nm)
+        elif any(p.endswith(('sem.lisp', 'exec.lisp')) for p in files):
+            done = set(forms)
+        if len(set(groups.values())) <= 1:
+            groups = {f: '' for f in forms}
+        return {'forms': forms, 'done': done, 'groups': groups, 'auto': 'enc:' + ','.join(enc_heads),
+                'kind': auto_kind(tree, name)}
+
+    # Strategy B: self-defining DEF* instruction macros (and refused/todo companion macros)
+    insn_heads = [h for h, lst in sorted(head_forms.items())
+                  if len(lst) >= 3 or (_REFUSED_HEAD_RE.search(h) and len(lst) >= 1)]
+    if insn_heads:
+        forms, done, groups = [], set(), {}
+        for h in insn_heads:
+            is_ref = bool(_REFUSED_HEAD_RE.search(h))
+            for p, f in head_forms[h]:
+                a1 = f[1]
+                if isinstance(a1, Str):
+                    nms = [str(a1)]
+                elif isinstance(a1, list):
+                    nms = [str(x) if isinstance(x, Str) else symbol(x) for x in a1[:1]]
+                else:
+                    nms = [symbol(a1)]
+                body_ref = False
+                if not is_ref:
+                    for x in f[2:]:
+                        if isinstance(x, list) and x and x[0] in (':unread', ':absent', ':undescribed'):
+                            body_ref = True
+                        elif x in (['raise', ':not-described'], ['raise', ':unimplemented']):
+                            body_ref = True
+                for nm in nms:
+                    if not nm or nm.startswith('&'):
+                        continue
+                    if nm not in groups:
+                        forms.append(nm)
+                        groups[nm] = os.path.splitext(os.path.basename(p))[0]
+                    if not is_ref and not body_ref:
+                        done.add(nm)
+        if forms:
+            if len(set(groups.values())) <= 1:
+                groups = {f: '' for f in forms}
+            return {'forms': forms, 'done': done, 'groups': groups, 'auto': 'def:' + ','.join(insn_heads),
+                    'kind': auto_kind(tree, name)}
+
+    # Strategy C: direct opcode dispatch in exec.lisp / sem.lisp / alu.lisp (defun & defmacro case/ecase/cond)
+    forms, done, groups = [], set(), {}
+    target_files = [p for p in files if os.path.basename(p) in ('exec.lisp', 'sem.lisp', 'alu.lisp')]
+    for p in target_files:
+        stem = os.path.splitext(os.path.basename(p))[0]
+        for f in tree.forms(p):
+            if not isinstance(f, list) or len(f) < 4 or symbol(f[0]) not in ('defun', 'defmacro'):
+                continue
+            fn = symbol(f[1]) or ''
+            is_macro = symbol(f[0]) == 'defmacro'
+            for sub in sexp.walk(f[3:]):
+                if not sub or type(sub[0]) is not str:
+                    continue
+                hd = symbol(sub[0])
+                if hd in ('case', 'ecase') and len(sub) >= 3:
+                    # For defmacro, only inspect op/insn/cmd dispatchers (avoid model-case/eof switches)
+                    if is_macro and not any(w in fn for w in ('op', 'insn', 'cmd', 'exec', 'decode')):
+                        continue
+                    if is_macro and isinstance(sub[1], list) and any('eof' in str(x) or 'model' in str(x) for x in sub[1]):
+                        continue
+                    for cl in sub[2:]:
+                        if not isinstance(cl, list) or len(cl) < 2:
+                            continue
+                        k = cl[0]
+                        if k in ('t', 'otherwise'):
+                            continue
+                        keys = k if isinstance(k, list) else [k]
+                        is_ref = len(cl) == 2 and isinstance(cl[1], list) and cl[1][:1] == ['raise']
+                        for kk in keys:
+                            if _NUM_TOK_RE.match(kk) if type(kk) is str else False:
+                                tag = '%s:%s' % (fn, kk)
+                            elif type(kk) is str and kk.startswith(':'):
+                                tag = '%s:%s' % (fn, kk)
+                            else:
+                                continue
+                            if tag not in groups:
+                                forms.append(tag)
+                                groups[tag] = stem
+                                if not is_ref:
+                                    done.add(tag)
+                elif not is_macro and hd == 'cond' and any(w in fn for w in ('step', 'exec', 'decode', 'insn', 'op', 'page', 'group')):
+                    for cl in sub[1:]:
+                        if not isinstance(cl, list) or len(cl) < 2 or cl[0] == 't':
+                            continue
+                        tstr = str(cl[0])
+                        if any(opw in tstr for opw in ('#x', '#o', 'logand', 'ash', "'=")):
+                            tag = '%s:c%d' % (fn, len(forms))
+                            if tag not in groups:
+                                forms.append(tag)
+                                groups[tag] = stem
+                                is_ref = len(cl) == 2 and isinstance(cl[1], list) and cl[1][:1] == ['raise']
+                                if not is_ref:
+                                    done.add(tag)
+    if not forms:
+        for p in [x for x in files if os.path.basename(x) == 'sem.lisp']:
+            for f in tree.forms(p):
+                if isinstance(f, list) and len(f) >= 4 and symbol(f[0]) == 'defun':
+                    fn = symbol(f[1])
+                    if fn and fn.startswith(name + '-'):
+                        forms.append(fn)
+                        groups[fn] = ''
+                        done.add(fn)
+    if len(set(groups.values())) <= 1:
+        groups = {f: '' for f in forms}
+    return {'forms': forms, 'done': done, 'groups': groups,
+            'auto': 'dispatch' if forms else '', 'missing': not forms, 'kind': auto_kind(tree, name)}
+
+
 def measure_isas(tree, rules):
     out = {}
     for name in tree.dirs('src/isa'):
         rule = rules.get(name)
         if rule is None:
-            out[name] = {'forms': [], 'done': set(), 'missing': True}
+            out[name] = auto_measure_isa(tree, name)
             continue
         out[name] = measure_isa(tree, name, rule)
     return out
