@@ -23,6 +23,19 @@ import scan          # noqa: E402
 LARGE, MEDIUM = 700, 100
 TODO_MAX = 5000
 
+# WebKit / browser engine libraries deferred (not targeted now) — excluded from the active OS HLE
+# denominator and reported transparently alongside it so game-facing OS HLE counts stay honest.
+_DEFERRED_HLE_SUBSTR = ('webkit', 'webcore', 'javascriptcore', 'nkweb', 'webrtc')
+_DEFERRED_HLE_EXACT = {'libscejsc', 'libkernel_web'}
+
+
+def is_deferred_hle_group(group_name):
+    """True for WebKit / JSC / WebRTC browser engine libraries deferred from active OS HLE counts."""
+    low = (group_name or '').lower()
+    if low in _DEFERRED_HLE_EXACT:
+        return True
+    return any(tok in low for tok in _DEFERRED_HLE_SUBSTR)
+
 ISA_KINDS = (
     ('cpu', 'CPUs'),
     ('gpu', 'GPUs'),
@@ -53,6 +66,16 @@ def git(root, *args):
 def measure(root):
     """everything the progress tracker shows, measured live from the xspe tree at ROOT"""
     tree = scan.Tree(root)
+    has_tests_isa = os.path.isdir(os.path.join(root, 'tests', 'isa'))
+    has_tests_sys = os.path.isdir(os.path.join(root, 'tests', 'sys'))
+    has_tests_dev = os.path.isdir(os.path.join(root, 'tests', 'dev'))
+    tested_isas = set(tree.dirs('tests/isa')) if has_tests_isa else set()
+    tested_sys = set(tree.dirs('tests/sys')) if has_tests_sys else set()
+    tested_devs = set()
+    if has_tests_dev:
+        for entry in os.listdir(os.path.join(root, 'tests', 'dev')):
+            tested_devs.add(os.path.splitext(entry)[0])
+
     isas = {}
     for name, m in scan.measure_isas(tree, rules.ISAS).items():
         r = rules.ISAS.get(name)
@@ -72,6 +95,7 @@ def measure(root):
             'done': len(m['done']),
             'total': len(forms),
             'source': source,
+            'tested': (name in tested_isas) if has_tests_isa else None,
             'note': note,
             'todo': [f for f in forms if f not in m['done']],
             'groups': _groups(forms, [f in m['done'] for f in forms],
@@ -83,11 +107,14 @@ def measure(root):
     os_layers = machines.discover_os_layers(tree, ms)
     out_m = {}
     for n, v in ms.items():
+        short = n.split('/')[0]
+        is_tested = (n in tested_sys or short in tested_sys or tree.exists('tests/sys/' + n)) if has_tests_sys else None
         out_m[n] = {
             'skeleton': v['skeleton'],
             'components': v['components'],
             'category': v['category'],
             'tier': v['tier'],
+            'tested': is_tested,
             'guests': v['guests'],
             'rec_guests': v['rec_guests'],
             'rec_hosts': v['rec_hosts'],
@@ -98,21 +125,50 @@ def measure(root):
         }
 
     out_f = {}
+    deferred_funcs = 0
+    deferred_libs = []
     for system, tables in funcs.items():
         out_f[system] = []
         for t in tables:
+            states = t.get('states') or [('impl' if ok else 'unimpl') for _, ok in t['cells']]
+            active_cells = []
+            active_states = []
+            active_groups = []
+            def_done, def_tot = 0, 0
+            def_grps = {}
+            for (k, ok), st, g in zip(t['cells'], states, t['groups']):
+                if is_deferred_hle_group(g):
+                    def_tot += 1
+                    if st == 'impl':
+                        def_done += 1
+                    v = def_grps.setdefault(g, [0, 0])
+                    v[0] += 1 if st == 'impl' else 0
+                    v[1] += 1
+                else:
+                    active_cells.append((k, st == 'impl'))
+                    active_states.append(st)
+                    active_groups.append(g)
             row = {
                 'name': t['name'],
                 'source': t['source'],
-                'done': sum(1 for _, d in t['cells'] if d),
-                'total': len(t['cells']),
-                'groups': _groups([k for k, _ in t['cells']], [d for _, d in t['cells']], t['groups']),
+                'done': sum(1 for st in active_states if st == 'impl'),
+                'stub': sum(1 for st in active_states if st == 'stub'),
+                'total': len(active_cells),
+                'groups': _groups([k for k, _ in active_cells], [st == 'impl' for st in active_states], active_groups),
+                'deferred_done': def_done,
+                'deferred_total': def_tot,
+                'deferred_groups': def_grps,
             }
-            row['todo'] = [k for k, d in t['cells'] if not d] if len(t['cells']) <= TODO_MAX else []
+            row['todo'] = [k for (k, _), st in zip(active_cells, active_states) if st != 'impl'] if len(active_cells) <= TODO_MAX else []
             out_f[system].append(row)
+            deferred_funcs += def_tot
+            for dg, (_, dtot) in sorted(def_grps.items(), key=lambda kv: (-kv[1][1], kv[0])):
+                deferred_libs.append((system, dg, dtot))
 
     hosts_data = hosts.measure(tree)
     devs_data = devices.measure(tree, out_m)
+    for item in devs_data['items']:
+        item['tested'] = (item['id'] in tested_devs or tree.exists('tests/dev/' + item['id'])) if has_tests_dev else None
     mame_data = mame.measure(tree)
 
     with_tables = set(out_f)
@@ -131,7 +187,15 @@ def measure(root):
     cd = sum(sum(v['components'].values()) for v in out_m.values())
     ct = sum(len(v['components']) for v in out_m.values())
     fd = sum(x['done'] for ts in out_f.values() for x in ts)
+    fs = sum(x.get('stub', 0) for ts in out_f.values() for x in ts)
     ft = sum(x['total'] for ts in out_f.values() for x in ts)
+
+    unverified = {
+        'isas': sorted(n for n, v in isas.items() if v['tested'] is False),
+        'machines': sorted(n for n, v in out_m.items() if v['tested'] is False),
+        'devices': sorted(x['id'] for x in devs_data['items'] if x['tested'] is False),
+        'checked': has_tests_isa or has_tests_sys or has_tests_dev,
+    }
 
     tier_counts = {k: 0 for k, _ in machines.MATURITY_TIERS}
     for v in out_m.values():
@@ -147,6 +211,8 @@ def measure(root):
         'os_layers': os_layers,
         'shared': shared,
         'functions': out_f,
+        'deferred_hle': {'total': deferred_funcs, 'libs': deferred_libs},
+        'unverified': unverified,
         'devices': devs_data,
         'mame': mame_data,
         'gaps': gaps,
@@ -161,6 +227,8 @@ def measure(root):
             'systems_active': [n_active, n_sys],
             'components': [cd, ct],
             'functions': [fd, ft],
+            'functions_stub': [fs, ft],
+            'functions_deferred': [0, deferred_funcs],
             'machines': [cd, ct],   # hardware components only (OS HLE tables kept separate)
             'devices': [devs_data['total'], devs_data['total']],
         },

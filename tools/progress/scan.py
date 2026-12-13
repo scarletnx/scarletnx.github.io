@@ -67,6 +67,8 @@ def _match(rel, patterns):
     for p in ([patterns] if isinstance(patterns, str) else patterns):
         if fnmatch.fnmatchcase(rel, p) or (p.startswith('**/') and fnmatch.fnmatchcase(rel, p[3:])):
             return True
+        if '/**/' in p and fnmatch.fnmatchcase(rel, p.replace('/**/', '/')):
+            return True
     return False
 
 

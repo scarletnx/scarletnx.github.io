@@ -657,11 +657,20 @@ FUNCTIONS = {
         dict(name='SVCs', source='src/sys/horizon/gen/svc.lisp',
              table=dict(def_='defsvc-decl', files=['horizon/gen/svc.lisp'], arg=2, fixed='SVCs'),
              impl=[dict(def_='defsvc', files=['horizon/**/*.lisp'], arg=1)]),
-        # the IPC interfaces' commands (tools/swipcgen); a DEFSERVICE clause answers one
+        # Modern Horizon IPC commands (DEFIPC-COMMAND in src/sys/horizon/service/**/*.lisp: impl vs stub vs unimpl)
+        dict(name='IPC commands', source='src/sys/horizon/ipc/iface.lisp',
+             table=dict(kind='ipc-cmd', def_='defipc-command', files=['horizon/service/**/*.lisp', 'horizon/ipc/**/*.lisp']),
+             impl=[]),
+        # Legacy Horizon generated IPC table (kept for older commits in history.py)
         dict(name='IPC commands', source='src/sys/horizon/ipc/gen/ifaces.lisp',
              table=dict(kind='commands', def_='defipc-interface', files=['horizon/ipc/gen/ifaces.lisp']),
              impl=[dict(kind='service', def_='defservice', files=['horizon/**/*.lisp'])]),
-        # the nn hooks (tools/hookgen from ScarletNX's hooks.hook); a DEFHOOK of the entry's :handler answers it
+        # Modern Horizon / NX / Ounce SDK hooks (DEFHOOK in horizon/nn, nx, ounce: impl vs stub)
+        dict(name='SDK hooks', source='src/sys/horizon/nn/hook.lisp',
+             table=dict(kind='hook-cmd', def_='defhook',
+                        files=['horizon/nn/**/*.lisp', 'nx/**/*.lisp', 'ounce/**/*.lisp']),
+             impl=[]),
+        # Legacy Horizon nn hooks table (kept for older commits in history.py)
         dict(name='nn hooks', source='src/sys/horizon/nn/gen/hooks.lisp',
              table=dict(def_='defhook-decl', files=['horizon/nn/gen/hooks.lisp'], arg=1, link=':handler',
                         group=':family'),
@@ -682,15 +691,19 @@ FUNCTIONS = {
              impl=[dict(def_=['defkernel', 'defkdata'], files=['xbox/**/*.lisp'], arg=1)]),
     ],
     'ctr': [
-        # the 3DS's IPC commands of the generated interfaces (tools/swipcgen --ctr); DEFCTR-SERVICE or DEFCTR-COMMAND answers one
+        # Modern 3DS IPC commands (DEFCTR-COMMAND / DEFCTR-RAW-COMMAND in src/sys/ctr/service/**/*.lisp)
+        dict(name='IPC commands', source='src/sys/ctr/ipc/iface.lisp',
+             table=dict(kind='ipc-cmd', def_=['defctr-command', 'defctr-raw-command'],
+                        files=['ctr/service/**/*.lisp', 'ctr/ipc/**/*.lisp']),
+             impl=[]),
+        # Legacy 3DS generated IPC table (kept for older commits in history.py)
         dict(name='IPC commands', source='src/sys/ctr/ipc/gen/ifaces.lisp',
              table=dict(kind='commands', def_='defctr-interface', files=['ctr/ipc/gen/ifaces.lisp']),
              impl=[dict(kind='iface-cmd', def_=['defctr-service', 'defctr-command'], files=['ctr/**/*.lisp'])]),
     ],
     'orbis': [
-        # the PS4's and PS5's library functions by NID (tools/onidgen from AnyPS5's and KytyPS5's tables); an HLE
-        # of a name whose NID it is answers one: DEFHLE, DEFHLE-FP, DEFHLE-OBJECT and the wrappers that expand to
-        # them (DEFHLE-TODO, a refusal, does not)
+        # the PS4's and PS5's library functions by NID (tools/onidgen from AnyPS5's and KytyPS5's tables);
+        # DEFHLE-TODO counts explicitly as stub/unverified (not silently hidden).
         dict(name='NIDs', source='src/sys/orbis/gen/nids.lisp',
              table=dict(kind='library', def_='deforbis-library', files=['orbis/gen/nids.lisp']),
              impl=[dict(kind='strings', nid=True, args=2, files=_ORBIS_HLE,
@@ -698,13 +711,15 @@ FUNCTIONS = {
                    dict(kind='strings', nid=True, args=1, files=_ORBIS_HLE,
                         def_=['defpthread', 'defposix', 'define-pad-call', 'define-user-setting', 'define-json-refer']),
                    dict(kind='strings', nid=True, args=[1, 2], files=_ORBIS_HLE, def_=['defattr-set', 'defattr-get']),
-                   dict(kind='strings', nid=True, args='rest', files=_ORBIS_HLE, def_=['defpthread-ok'])]),
+                   dict(kind='strings', nid=True, args='rest', files=_ORBIS_HLE, def_=['defpthread-ok'])],
+             stub_impl=[dict(kind='strings', nid=True, args=2, files=_ORBIS_HLE, def_=['defhle-todo', 'defhle-stub'])]),
     ],
     'ps3': [
         # the PRX modules' functions (tools/p3fngen from RPCS3's module tables); a DEFHLE of the name answers one
         dict(name='PRX functions', source='src/sys/ps3/gen/funcs.lisp',
              table=dict(kind='module', def_='defps3-module', files=['ps3/gen/funcs.lisp']),
-             impl=[dict(kind='strings', args=2, def_='defhle', files=['ps3/**/*.lisp'])]),
+             impl=[dict(kind='strings', args=2, def_='defhle', files=['ps3/**/*.lisp'])],
+             stub_impl=[dict(kind='strings', args=2, def_=['defhle-todo', 'defhle-stub'], files=['ps3/**/*.lisp'])]),
         # LV2's system calls by number (the same); a DEFLV2 of the name answers one
         dict(name='LV2 syscalls', source='src/sys/ps3/gen/funcs.lisp',
              table=dict(kind='numbered', def_='defps3-syscalls', files=['ps3/gen/funcs.lisp'], fixed='LV2 syscalls'),

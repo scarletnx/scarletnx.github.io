@@ -103,6 +103,8 @@ def main(argv=None):
     write(os.path.join(a.out, 'index.html'), pages.index(data, stamp, have_png, note))
     for fname, text in pages.isas_pages(data, stamp, have_png).items():
         write(os.path.join(a.out, fname), text)
+    for rel, text in pages.isa_detail_pages(data, stamp).items():
+        write(os.path.join(a.out, rel), text)
     write(os.path.join(a.out, 'hosts.html'), pages.hosts_page(data, stamp, have_png))
     for fname, text in pages.machines_pages(data, stamp, comp, have_png).items():
         write(os.path.join(a.out, fname), text)

@@ -66,6 +66,54 @@ def html_legend(items):
     return '<table cellspacing="2" cellpadding="1" border="0"><tr>%s</tr></table>\n' % cells
 
 
+def html_square_grid(cells, cols=28, cell_pad=5):
+    """pure-HTML grid of crisp square cells ('quadradinhos') using classic <table cellpadding=N> + bgcolor.
+    CELLS: list of (color_key, title_or_empty). Zero CSS, zero JS, zero images."""
+    if not cells:
+        return ''
+    rows = []
+    for i in range(0, len(cells), cols):
+        tds = []
+        for ck, tip in cells[i:i + cols]:
+            if tip:
+                tds.append('<td bgcolor="%s" title="%s">' % (COLORS[ck], esc(tip)))
+            else:
+                tds.append('<td bgcolor="%s">' % COLORS[ck])
+        rows.append('<tr>' + ''.join(tds))
+    return '<table border="0" cellspacing="2" cellpadding="%d">\n%s\n</table>\n' % (cell_pad, '\n'.join(rows))
+
+
+def html_waffle(segments, total_cells=50, cols=25, cell_pad=5):
+    """proportional pure-HTML square-cell waffle grid (e.g. 50 squares = 2% each) for huge catalogs."""
+    tot = sum(c for c, _, _ in segments)
+    if tot <= 0:
+        return ''
+    nonzero = [(c, ck, lbl) for c, ck, lbl in segments if c > 0]
+    counts = []
+    used = 0
+    for i, (c, ck, lbl) in enumerate(nonzero):
+        n = int(round(total_cells * c / float(tot)))
+        if n < 1:
+            n = 1
+        counts.append([n, ck, '%s: %d' % (lbl, c)])
+        used += n
+    # Adjust largest bucket so total squares == total_cells exactly
+    while used > total_cells:
+        idx = max(range(len(counts)), key=lambda j: counts[j][0])
+        if counts[idx][0] <= 1:
+            break
+        counts[idx][0] -= 1
+        used -= 1
+    while used < total_cells and counts:
+        idx = max(range(len(counts)), key=lambda j: counts[j][0])
+        counts[idx][0] += 1
+        used += 1
+    cells = []
+    for n, ck, tip in counts:
+        cells.extend([(ck, tip)] * n)
+    return html_square_grid(cells, cols=cols, cell_pad=cell_pad)
+
+
 def html_bar(segments, max_scale=None, width=BAR_PX):
     """pure-HTML horizontal stacked bar using proportional pixel-width <td bgcolor=...> cells.
     SEGMENTS: list of (count, color_key, tooltip_label)."""
@@ -131,8 +179,29 @@ def _pager(base, idx, total, suffix='.html'):
     return '<p>Page %d of %d: %s</p>\n' % (idx, total, ' | '.join(parts))
 
 
+def html_scale_grid(segments, unit, cols=30, cell_pad=4, table_title=''):
+    """proportional-area pure-HTML square grid where 1 square = UNIT items (showing relative scale/size).
+    SEGMENTS: list of (count, color_key, label). Compact HTML (<td bgcolor=...>) with summary title on table."""
+    cells = []
+    for cnt, ck, _ in segments:
+        if cnt <= 0:
+            continue
+        n = max(1, int(round(cnt / float(unit))))
+        cells.extend([(ck, '')] * n)
+    if not cells:
+        return ''
+    rows = []
+    for i in range(0, len(cells), cols):
+        tds = ''.join('<td bgcolor="%s">' % COLORS[ck] for ck, _ in cells[i:i + cols])
+        rows.append('<tr>' + tds)
+    t_attr = ' title="%s"' % esc(table_title) if table_title else ''
+    return '<table border="0" cellspacing="2" cellpadding="%d"%s>\n%s\n</table>\n' % (
+        cell_pad, t_attr, '\n'.join(rows))
+
+
 def index(data, stamp, have_png=True, note=''):
-    """Main overview: pure-HTML stacked bar charts for all 5 layers directly in the page (no images)."""
+    """Main overview: pure-HTML stacked progress bars + proportional square-cell grids ('quadradinhos')
+    + explicit incomplete ISAs list linking to isa/<name>.html (zero CSS/JS/images, strictly < 16 KB)."""
     t = data['totals']
     tr = data['tiers']
     h = data['hosts']
@@ -151,84 +220,151 @@ def index(data, stamp, have_png=True, note=''):
     pr_d, pr_t = h['totals']['present']
     cd, ct = t['components']
     fd, ft = t['functions']
+    fs = t.get('functions_stub', [0, 0])[0]
+    fu = max(0, ft - fd - fs)
+    def_hle = data.get('deferred_hle') or {'total': 0, 'libs': []}
+    unv = data.get('unverified') or {'isas': [], 'machines': [], 'devices': [], 'checked': False}
     dev_tot = data['devices']['total']
     dev_cats = len(data['devices']['categories'])
-
+    wired_devs = sum(1 for x in data['devices']['items'] if x['used_by'])
     p_full = sum(1 for x in h['present'] if x['tier'] == 'full')
     p_pres = sum(1 for x in h['present'] if x['tier'] == 'presenter')
     p_bu = sum(1 for x in h['present'] if x['tier'] == 'bringup')
     dc = data['devices']['counts']
     dev_other = sum(v for k, v in dc.items() if k not in ('audio', 'io', 'usb', 'timer', 'irq', 'storage', 'video', 'gpu'))
 
-    rows = [
-        '<tr><th colspan="3" align="left"><a href="isas.html">1. Guest ISAs</a> (<code>src/isa/</code>, %d ISAs)</th></tr>'
-        % len(data['isas']),
-        '<tr><td>Instruction semantics<td>%s<td><b>%.1f%%</b> (%d / %d forms)</tr>'
-        % (html_bar([(id_d, 'g', 'with semantics'), (id_t - id_d, 'off', 'remaining')]),
+    def_note = (' (+%d WebKit deferred)' % def_hle['total']) if def_hle['total'] else ''
+
+    # 1. Pure-HTML stacked progress bar summary table (OS HLE in its natural place beside Core Systems)
+    sum_rows = [
+        '<tr><td><a href="isas.html">1. Guest ISAs</a> (%d)<td>%s<td><b>%.1f%%</b> (%d/%d forms)</tr>'
+        % (len(data['isas']), html_bar([(id_d, 'g', 'done'), (id_t - id_d, 'off', 'left')], width=180),
            render.pct(id_d, id_t), id_d, id_t),
-
-        '<tr><th colspan="3" align="left"><a href="hosts.html">2. Host Targets</a> (4 layers)</th></tr>',
-        '<tr><td>Native recomp (<code>src/rec</code>)<td>%s<td><b>%d / %d</b> CPU hosts (%s)</tr>'
-        % (html_bar([
-            (sum(1 for x in h['rec'] if x['tier'] == 'full'), 'g', 'full native'),
-            (sum(1 for x in h['rec'] if x['tier'] == 'active'), 'b', 'active native'),
-            (sum(1 for x in h['rec'] if x['tier'] == 'isel_only'), 'off', 'isel only'),
-        ]), rec_d, rec_t, esc(', '.join(x['id'] for x in h['rec'] if x['tier'] != 'isel_only') or 'none')),
-        '<tr><td><code>isel</code> host tiles (CPU)<td>%s<td>%d SAT + %d scalar (%d total)</tr>'
-        % (html_bar([(isel_d, 'g', 'SAT host'), (isel_t - isel_d, 'y', 'scalar tiles')]),
-           isel_d, isel_t - isel_d, isel_t),
-        '<tr><td>Host OS (<code>resolute</code>)<td>%s<td><b>%d / %d</b> (%s)</tr>'
-        % (html_bar([(os_d, 'g', 'active'), (max(0, os_t - os_d), 'off', 'todo')]),
-           os_d, os_t, esc(', '.join(x['id'] for x in h['resolute']['os']))),
-        '<tr><td>GPU presenters (<code>present</code>)<td>%s<td><b>%d / %d</b> active (%d full+raster, %d pres., %d bring-up)</tr>'
-        % (html_bar([(p_full, 'g', 'full + raster'), (p_pres, 'b', 'presenter'), (p_bu, 'o', 'bring-up')]),
-           pr_d, pr_t, p_full, p_pres, p_bu),
-
-        '<tr><th colspan="3" align="left"><a href="machines.html">3. Core Systems</a> (<code>src/sys/</code> + <code>src/os/</code>, %d machines, %d OS layer%s) vs OS HLE</th></tr>'
-        % (n_sys, len(data['os_layers']), '' if len(data['os_layers']) == 1 else 's'),
-        '<tr><td>Machines by maturity<td>%s<td><b>%d</b> multi-nat, <b>%d</b> x86-nat, %d interp, %d partial</tr>'
-        % (html_bar([
-            (tr['native_multi'], 'g', 'multi-host native'),
-            (tr['native_x86'], 'b', 'x86 native'),
-            (tr['active_interp'], 'y', 'active interpreter'),
-            (tr['partial'], 'o', 'bring-up / headless'),
-            (tr['skeleton'], 'sk', 'skeleton'),
-        ]), tr['native_multi'], tr['native_x86'], tr['active_interp'], tr['partial']),
-        '<tr><td>Hardware components<td>%s<td><b>%.1f%%</b> (%d / %d checks)</tr>'
-        % (html_bar([(cd, 'g', 'present'), (ct - cd, 'off', 'absent')]),
+        '<tr><td><a href="hosts.html">2. Host Targets</a><td>%s<td><b>%d/%d</b> rec, <b>%d/%d</b> GPU, %d/%d OS</tr>'
+        % (html_bar([(p_full + sum(1 for x in h['rec'] if x['tier'] == 'full') + os_d, 'g', 'full'),
+                     (p_pres + sum(1 for x in h['rec'] if x['tier'] == 'active'), 'b', 'active'),
+                     (p_bu, 'o', 'bring-up'),
+                     (sum(1 for x in h['rec'] if x['tier'] == 'isel_only'), 'off', 'isel only')], width=180),
+           rec_d, rec_t, pr_d, pr_t, os_d, os_t),
+        '<tr><td><a href="machines.html">3a. Core Systems</a> (%d)<td>%s<td><b>%d</b> multi, <b>%d</b> x86 nat, %d interp, %d part.</tr>'
+        % (n_sys, html_bar([(tr['native_multi'], 'g', 'multi-host native'), (tr['native_x86'], 'b', 'x86 native'),
+                            (tr['active_interp'], 'y', 'active interpreter'), (tr['partial'], 'o', 'partial'),
+                            (tr['skeleton'], 'sk', 'skeleton')], width=180),
+           tr['native_multi'], tr['native_x86'], tr['active_interp'], tr['partial']),
+        '<tr><td><a href="machines.html#components">3b. Components</a><td>%s<td><b>%.1f%%</b> (%d/%d checks)</tr>'
+        % (html_bar([(cd, 'g', 'present'), (ct - cd, 'off', 'absent')], width=180),
            render.pct(cd, ct), cd, ct),
-        '<tr><td><a href="machines.html#hle">OS HLE function tables</a><td>%s<td><b>%.1f%%</b> (%d / %d funcs, tracked separately)</tr>'
-        % (html_bar([(fd, 'b', 'answered'), (ft - fd, 'off', 'unimplemented')]),
-           render.pct(fd, ft), fd, ft),
-
-        '<tr><th colspan="3" align="left"><a href="devices.html">4. Shared Devices</a> (<code>src/dev/</code>)</th></tr>',
-        '<tr><td>Reusable peripheral chips<td>%s<td><b>%d chips</b> across %d categories</tr>'
-        % (html_bar([
-            (dc.get('audio', 0), 'g', 'audio'),
-            (dc.get('io', 0) + dc.get('usb', 0), 'b', 'io/usb'),
-            (dc.get('timer', 0) + dc.get('irq', 0), 'y', 'timer/irq'),
-            (dc.get('storage', 0), 'o', 'storage'),
-            (dc.get('video', 0) + dc.get('gpu', 0), 'off', 'video/gpu'),
-            (dev_other, 'sk', 'bus/soc/other'),
-        ]), dev_tot, dev_cats),
-
-        '<tr><th colspan="3" align="left"><a href="mame.html">5. Full MAME Oracle Catalog</a> (%d drivers, %d sets)</th></tr>'
-        % (m_drv_tot, m_set_tot),
-        '<tr><td>MAME driver families<td>%s<td><b>%d</b> active, <b>%d</b> ready / %d drivers</tr>'
-        % (html_bar([
-            (msd['active'], 'g', 'active in xspe'),
-            (msd['ready'], 'b', 'ready (all chips in xspe)'),
-            (msd['missing'], 'off', 'missing chips'),
-            (msd['skeleton'], 'sk', 'MAME skeleton'),
-        ]), msd['active'], msd['ready'], m_drv_tot),
-        '<tr><td>MAME machine sets<td>%s<td><b>%d</b> active, <b>%d</b> ready / %d sets</tr>'
-        % (html_bar([
-            (mss['active'], 'g', 'active sets'),
-            (mss['ready'], 'b', 'ready sets'),
-            (mss['missing'], 'off', 'missing chips'),
-            (mss['skeleton'], 'sk', 'MAME skeleton'),
-        ]), mss['active'], mss['ready'], m_set_tot),
+        '<tr><td><a href="machines.html#hle">3c. OS HLE</a><td>%s<td><b>%.1f%%</b> (%d impl, %d stub / %d)%s</tr>'
+        % (html_bar([(fd, 'b', 'implemented'), (fs, 'y', 'stub / unverified'), (fu, 'off', 'missing')], width=180),
+           render.pct(fd, ft), fd, fs, ft, esc(def_note)),
+        '<tr><td><a href="devices.html">4. Shared Devices</a> (%d)<td>%s<td><b>%d chips</b> (%d wired, %d cats)</tr>'
+        % (dev_tot, html_bar([(dc.get('audio', 0), 'g', 'audio'), (dc.get('io', 0) + dc.get('usb', 0), 'b', 'io/usb'),
+                              (dc.get('timer', 0) + dc.get('irq', 0), 'y', 'timer/irq'), (dc.get('storage', 0), 'o', 'storage'),
+                              (dc.get('video', 0) + dc.get('gpu', 0), 'off', 'video'), (dev_other, 'sk', 'other')], width=180),
+           dev_tot, wired_devs, dev_cats),
+        '<tr><td><a href="mame.html">5. MAME Oracle</a><td>%s<td><b>%d</b> act., <b>%d</b> ready / %d drvs (%d sets)</tr>'
+        % (html_bar([(msd['active'], 'g', 'active'), (msd['ready'], 'b', 'ready'),
+                     (msd['missing'], 'off', 'missing'), (msd['skeleton'], 'sk', 'skeleton')], width=180),
+           msd['active'], msd['ready'], m_drv_tot, m_set_tot),
     ]
+
+    # 2. Proportional square-cell overview grids ('quadradinhos' showing relative sizes!)
+    host_cells = []
+    for x in sorted(h['rec'], key=lambda r: (-len(r['guests']), r['id'])):
+        ck = 'g' if x['tier'] == 'full' else ('b' if x['tier'] == 'active' else 'off')
+        host_cells.append((ck, 'rec:%s' % x['id']))
+    for x in h['resolute']['os']:
+        host_cells.append(('g', 'os:%s' % x['id']))
+    for x in h['present']:
+        ck = 'g' if x['tier'] == 'full' else ('b' if x['tier'] == 'presenter' else 'o')
+        host_cells.append((ck, 'gpu:%s' % x['id']))
+
+    tier_color = {'native_multi': 'g', 'native_x86': 'b', 'active_interp': 'y', 'partial': 'o', 'skeleton': 'sk'}
+    tier_order = {k: i for i, (k, _) in enumerate(machines_mod.MATURITY_TIERS)}
+    sys_cells = []
+    for n, v in sorted(data['machines'].items(), key=lambda kv: (tier_order.get(kv[1]['tier'], 9), kv[0])):
+        sys_cells.append((tier_color.get(v['tier'], 'off'), n))
+
+    dev_cells = []
+    for k in data['devices']['categories']:
+        for item in data['devices']['by_category'].get(k, ()):
+            dev_cells.append(('g' if item['used_by'] else 'b', item['id']))
+
+    def_hle_html = ''
+    if def_hle['total']:
+        top_libs = ', '.join('<code>%s</code>' % esc(lib) for _, lib, _ in def_hle['libs'][:4])
+        def_hle_html = ('<p><b>Deferred OS HLE (not targeted now):</b> %s (%d WebKit/JSC/WebRTC libs, '
+                        '%d funcs excluded above). ' % (top_libs, len(def_hle['libs']), def_hle['total']))
+    if unv.get('checked'):
+        unv_part = ('<b>Unverified (no standalone <code>tests/&lt;area&gt;/</code>):</b> '
+                    '%d ISAs, %d machines, %d devices.'
+                    % (len(unv['isas']), len(unv['machines']), len(unv['devices'])))
+        def_hle_html = (def_hle_html + unv_part + '</p>\n') if def_hle_html else ('<p>' + unv_part + '</p>\n')
+    elif def_hle_html:
+        def_hle_html += '</p>\n'
+
+    def build_grids(title_mode='all', unit=1000):
+        def prep(cells, keep):
+            return cells if keep else [(ck, '') for ck, _ in cells]
+        isa_grid = html_scale_grid(
+            [(id_d, 'g', 'with semantics'), (id_t - id_d, 'off', 'remaining')],
+            unit=unit, cols=30, cell_pad=4,
+            table_title='Guest ISAs: %d/%d forms (1 sq = %d forms)' % (id_d, id_t, unit),
+        )
+        hle_grid = html_scale_grid(
+            [(fd, 'b', 'implemented'), (fs, 'y', 'stub / unverified'), (fu, 'off', 'missing')],
+            unit=unit, cols=30, cell_pad=4,
+            table_title='Active OS HLE: %d impl, %d stub, %d missing (1 sq = %d funcs; WebKit deferred)' % (fd, fs, fu, unit),
+        )
+        mame_grid = html_scale_grid(
+            [(mss['active'], 'g', 'active sets'), (mss['ready'], 'b', 'ready sets'),
+             (mss['missing'], 'off', 'missing chips'), (mss['skeleton'], 'sk', 'MAME skeleton')],
+            unit=unit, cols=30, cell_pad=4,
+            table_title='MAME Oracle: %d active, %d ready, %d missing, %d skel sets (1 sq = %d sets)'
+                        % (mss['active'], mss['ready'], mss['missing'], mss['skeleton'], unit),
+        )
+        keep_host = title_mode in ('all', 'sys')
+        keep_sys = title_mode in ('all', 'sys')
+        keep_dev = title_mode == 'all'
+        return (
+            '<h2>Relative size map (proportional squares)</h2>\n'
+            '<p><b>1. <a href="isas.html">Guest ISAs</a></b> (%d/%d forms, 1 sq = %d forms):</p>\n%s'
+            '<p><b>2. <a href="hosts.html">Host Targets</a></b> (%d: %d rec, %d OS, %d GPU; 1 sq = 1 host):</p>\n%s'
+            '<p><b>3a. <a href="machines.html">Core Systems</a></b> (%d: %d multi, %d x86 nat, %d interp, %d part.; 1 sq = 1 machine):</p>\n%s'
+            '<p><b>3c. <a href="machines.html#hle">OS HLE</a></b> (%d impl, %d stub / %d; 1 sq = %d funcs):</p>\n%s'
+            '<p><b>4. <a href="devices.html">Shared Devices</a></b> (%d chips; 1 sq = 1 chip):</p>\n%s'
+            '<p><b>5. <a href="mame.html">MAME Oracle</a></b> (%d sets / %d drivers; 1 sq = %d sets):</p>\n%s'
+            % (id_d, id_t, unit, isa_grid,
+               len(host_cells), len(h['rec']), len(h['resolute']['os']), len(h['present']),
+               html_square_grid(prep(host_cells, keep_host), cols=30, cell_pad=4),
+               len(sys_cells), tr['native_multi'], tr['native_x86'], tr['active_interp'], tr['partial'],
+               html_square_grid(prep(sys_cells, keep_sys), cols=30, cell_pad=4),
+               fd, fs, ft, unit, hle_grid,
+               len(dev_cells), html_square_grid(prep(dev_cells, keep_dev), cols=30, cell_pad=4),
+               m_set_tot, m_drv_tot, unit, mame_grid)
+        )
+
+    # 3. Explicitly list incomplete ISAs (< 100%) right on index.html linking to isa/<name>.html
+    incomplete = sorted(((v['total'] - v['done'], n, v) for n, v in data['isas'].items()
+                         if v['total'] > 0 and v['done'] < v['total']),
+                        key=lambda x: (-x[0], x[1]))
+    n_full_isas = len(data['isas']) - len(incomplete)
+    if incomplete:
+        inc_rows = []
+        for rem, n, v in incomplete[:15]:
+            inc_rows.append('<tr><td><a href="isa/%s.html"><code>%s</code></a> (%s)'
+                            '<td align="right">%d/%d<td align="right">-%d<td align="right">%s</tr>'
+                            % (esc(n), esc(n), esc(v['kind']), v['done'], v['total'], rem,
+                               pc(v['done'], v['total'])))
+        inc_block = (
+            '<h2>ISAs with remaining instructions (%d of %d; %d at 100%%)</h2>\n'
+            '<p>Click an ISA for its instruction groups and exact remaining instruction names (<a href="isas.html">all ISAs</a>).</p>\n'
+            '<table border="1" cellpadding="2" cellspacing="0">\n'
+            '<tr><th>ISA<th>done/total<th>left<th>%%</tr>\n%s\n</table>\n'
+            % (len(incomplete), len(data['isas']), n_full_isas, '\n'.join(inc_rows))
+        )
+    else:
+        inc_block = '<p>All %d ISAs in <code>src/isa/</code> are at 100%% (<a href="isas.html">full list</a>).</p>\n' % len(data['isas'])
 
     multi_list = ', '.join('<code>%s</code>' % esc(k) for k, v in sorted(data['machines'].items())
                            if v['tier'] == 'native_multi') or 'none'
@@ -236,33 +372,104 @@ def index(data, stamp, have_png=True, note=''):
                          if v['tier'] == 'native_x86') or 'none'
 
     legend = html_legend([
-        ('g', 'Done / Multi-host Native / Active'),
-        ('b', 'x86 Native / Ready / HLE'),
-        ('y', 'Active Interpreter / Scalar Tiles'),
+        ('g', 'Done / Multi-host Native / Active / Wired'),
+        ('b', 'x86 Native / Ready / Presenter / HLE Impl'),
+        ('y', 'Active Interp / HLE Stub-Unverified'),
         ('o', 'Bring-up / Partial'),
         ('off', 'Remaining / Missing'),
         ('sk', 'Skeleton'),
     ])
 
-    body = (
-        '<h1>xspe progress</h1>\n'
-        '<p>Measured live from <a href="https://github.com/scarletnx/xspe">xspe</a> at <code>%s</code> '
-        'by <code>tools/gen-progress.py</code> (<a href="about.html">what it counts</a>, '
-        '<a href="progress.json">progress.json</a>). Each layer is kept in its own denominator.</p>\n'
-        '%s\n%s'
-        '<table border="1" cellpadding="3" cellspacing="0">\n'
-        '<tr><th>Layer</th><th>Progress</th><th>Counts</th></tr>\n%s\n</table>\n'
-        '<p><b>Native recompiler targets (%d/%d machines):</b> multi-host (<code>x86</code>+<code>a64</code>+<code>i386</code>): '
-        '%s; <code>x86</code>/<code>i386</code> native: %s. All other active machines run on the interpreter.</p>\n'
-        '<p>Optional cell treemap: <a href="detail.png">detail.png</a> (<a href="detail.svg">detail.svg</a>).</p>\n%s'
-        % (esc(stamp), nav(), legend, '\n'.join(rows), n_nat, n_sys, multi_list, x86_list,
-           '' if have_png else '<p>No PNG this time: %s.</p>\n' % esc(note or 'no rsvg-convert where it was made'))
-    )
-    return page('xspe progress', body)
+    def assemble(grids_html):
+        return (
+            '<h1>xspe progress</h1>\n'
+            '<p>Measured live from <a href="https://github.com/scarletnx/xspe">xspe</a> at <code>%s</code> '
+            'by <code>tools/gen-progress.py</code> (<a href="about.html">what it counts</a>, '
+            '<a href="progress.json">progress.json</a>).</p>\n'
+            '%s\n%s'
+            '<table border="1" cellpadding="2" cellspacing="0">\n'
+            '<tr><th>Layer<th>Progress<th>Counts</tr>\n%s\n</table>\n'
+            '%s%s%s'
+            '<p><b>Native recomp (%d/%d machines):</b> multi-host (<code>x86</code>+<code>a64</code>+<code>i386</code>): %s; '
+            '<code>x86</code>/<code>i386</code>: %s. Others run on the interpreter.</p>\n'
+            '<p><b>Detail cell map:</b> <a href="detail.png">detail.png</a> (<a href="detail.svg">SVG</a>) — '
+            'every ISA group and OS HLE library at 1 cell per form. <a href="history.html">Daily history</a>.</p>\n%s'
+            % (esc(stamp), nav(), legend, '\n'.join(sum_rows), def_hle_html, grids_html, inc_block,
+               n_nat, n_sys, multi_list, x86_list,
+               '' if have_png else '<p>No PNG this time: %s.</p>\n' % esc(note or 'no rsvg-convert where it was made'))
+        )
+
+    for title_mode, unit in (('all', 1000), ('sys', 1000), ('none', 1000), ('none', 2000)):
+        out_html = page('xspe progress', assemble(build_grids(title_mode=title_mode, unit=unit)))
+        if len(out_html.encode('utf-8')) <= 15900:
+            break
+    return out_html
+
+
+def isa_detail_pages(data, stamp):
+    """returns {relpath: html} for isa/<name>[-N].html for every incomplete ISA (< 100%),
+    explicitly showing its instruction groups (done/total + bar) and every remaining instruction name."""
+    out = {}
+    for n, v in sorted(data['isas'].items()):
+        if not (v['total'] > 0 and v['done'] < v['total']):
+            continue
+        rem = v['total'] - v['done']
+        groups = v.get('groups') or {}
+        grp_rows = []
+        for g, (gd, gt) in sorted(groups.items(), key=lambda kv: (-(kv[1][1] - kv[1][0]), kv[0])):
+            if gt <= 0:
+                continue
+            bar = html_bar([(gd, 'g', 'done'), (gt - gd, 'off', 'remaining')], width=160)
+            grp_rows.append('<tr><td>%s<td>%s<td align="right">%d/%d (-%d, %s)</tr>'
+                            % (esc(g or '(all)'), bar, gd, gt, gt - gd, pc(gd, gt)))
+        grp_html = ''
+        if grp_rows:
+            grp_html = (
+                '<h2>Instruction groups (%d)</h2>\n'
+                '<table border="1" cellpadding="2" cellspacing="0">\n'
+                '<tr><th>group<th>coverage<th>done / total</tr>\n%s\n</table>\n'
+                % (len(grp_rows), '\n'.join(grp_rows))
+            )
+        note_html = '<p><b>Note:</b> %s.</p>\n' % esc(v['note']) if v.get('note') else ''
+        intro = (
+            '<h1>xspe progress: ISA <code>%s</code> (%s)</h1>\n%s\n'
+            '<p><a href="../isas.html">All ISAs</a> | <a href="../../xspe/">xspe models</a> — '
+            'at <code>%s</code>: <b>%d / %d</b> forms with semantics (<b>%s</b>), '
+            '<b>%d remaining</b>.</p>\n%s%s'
+            % (esc(n), esc(v['kind']), nav('../'), esc(stamp), v['done'], v['total'],
+               pc(v['done'], v['total']), rem, note_html, grp_html)
+        )
+        todo = list(v.get('todo') or [])
+        # Group todo items into compact rows of 6 codes so pagination stays crisp & < 16 KB
+        todo_rows = []
+        for i in range(0, len(todo), 6):
+            todo_rows.append('<tr><td>' + '</td><td>'.join('<code>%s</code>' % esc(x) for x in todo[i:i + 6]) + '</td></tr>')
+        if not todo_rows:
+            out['isa/%s.html' % n] = page('xspe progress: ISA %s' % n, intro, up='../../../')
+            continue
+
+        # Check if intro + groups + todo fits on page 1; otherwise paginate todo cleanly
+        tbl_hdr = '<h2>Remaining instructions (%d)</h2>\n<table border="1" cellpadding="2">\n' % len(todo)
+        first_overhead = len(intro.encode('utf-8')) + 1100
+        if first_overhead > PAGE_BUDGET - 2000:
+            # Put groups on page 1, todo chunks starting on page 2
+            chunks = [[]] + _chunk_rows(todo_rows, 1600)
+        else:
+            chunks = _chunk_rows(todo_rows, first_overhead)
+        for i, ch in enumerate(chunks, 1):
+            rel = 'isa/%s.html' % n if i == 1 else 'isa/%s-%d.html' % (n, i)
+            pager = _pager(n, i, len(chunks))
+            head = intro if i == 1 else (
+                '<h1>xspe progress: ISA <code>%s</code> — remaining instructions (page %d)</h1>\n%s\n'
+                '<p><a href="%s.html">Back to %s summary</a> | <a href="../isas.html">All ISAs</a></p>\n'
+                % (esc(n), i, nav('../'), esc(n), esc(n)))
+            tbl = (tbl_hdr + '\n'.join(ch) + '\n</table>\n') if ch else ''
+            out[rel] = page('xspe progress: ISA %s' % n, '%s%s%s%s' % (head, pager, tbl, pager), up='../../../')
+    return out
 
 
 def isas_pages(data, stamp, have_png=True):
-    """returns {filename: html} for isas.html (pure-HTML kind chart + paginated ISA table, < 16 KB each)"""
+    """returns {filename: html} for isas.html (pure-HTML kind chart + paginated ISA table + notes, < 16 KB each)"""
     by_kind = {'cpu': [0, 0, 0], 'gpu': [0, 0, 0], 'dsp': [0, 0, 0], 'vm': [0, 0, 0], 'api': [0, 0, 0]}
     kind_labels = (('cpu', 'CPUs'), ('gpu', 'GPUs'), ('dsp', 'DSPs & TPUs'),
                    ('vm', 'VMs & Bytecodes'), ('api', 'Graphics & Compute APIs'))
@@ -290,13 +497,16 @@ def isas_pages(data, stamp, have_png=True):
     for n, v in sorted(data['isas'].items()):
         groups = len(v.get('groups') or {}) if v['total'] else 0
         tag = 'auto' if v.get('source') == 'auto' else 'rule'
+        inc = v['total'] > 0 and v['done'] < v['total']
+        # Keep exact <tr><td>NAME<td>KIND<td>DONE<td>TOTAL<td>PCT<td>GROUPS prefix on 100% ISAs (check-progress.sh)
+        name_cell = '<a href="isa/%s.html">%s</a>' % (esc(n), esc(n)) if inc else esc(n)
         rows.append('<tr><td>%s<td>%s<td>%d<td>%d<td>%s<td>%s<td>%s'
-                    % (esc(n), esc(v['kind']), v['done'], v['total'],
+                    % (name_cell, esc(v['kind']), v['done'], v['total'],
                        pc(v['done'], v['total']) if v['total'] else '-', groups or '-', tag))
     intro = ('<h1>xspe progress: Guest ISAs</h1>\n%s\n'
              '<p>%d ISAs in <code>src/isa/</code> at <code>%s</code>: forms with semantics vs declared forms '
              '(<code>rule</code> = explicit table rule, <code>auto</code> = AST auto-discovered). '
-             'Remaining form names are in <a href="progress.json">progress.json</a>.</p>\n%s'
+             'Click any incomplete ISA to see its instruction groups and exact remaining instruction names.</p>\n%s'
              % (nav(), len(data['isas']), esc(stamp), chart_html))
     table_hdr = ('<h2>All ISAs</h2>\n<table border="1" cellpadding="2">\n'
                  '<tr><th>ISA<th>kind<th>done<th>total<th>%%<th>groups<th>src</tr>\n')
@@ -448,49 +658,57 @@ def machines_pages(data, stamp, comp_labels, have_png=True):
     for system, tables in sorted(data['functions'].items()):
         by = data['shared'].get(system, {}).get('shared_by')
         for tb in tables:
-            bar = html_bar([(tb['done'], 'b', 'answered'), (tb['total'] - tb['done'], 'off', 'todo')], width=160)
-            funcs.append('<tr><td>%s%s<td>%s<td>%s<td>%d/%d (%s)<td><code>%s</code>'
+            st_cnt = tb.get('stub', 0)
+            un_cnt = max(0, tb['total'] - tb['done'] - st_cnt)
+            bar = html_bar([(tb['done'], 'b', 'implemented'), (st_cnt, 'y', 'stub / unverified'),
+                            (un_cnt, 'off', 'missing')], width=150)
+            funcs.append('<tr><td>%s%s<td>%s<td>%s<td>%d impl, %d stub / %d (%s)<td><code>%s</code>'
                          % (esc(system), ' (%s)' % esc(', '.join(by)) if by else '', esc(tb['name']),
-                            bar, tb['done'], tb['total'], pc(tb['done'], tb['total']), esc(tb['source'])))
+                            bar, tb['done'], st_cnt, tb['total'], pc(tb['done'], tb['total']), esc(tb['source'])))
+
+    def_hle = data.get('deferred_hle') or {'total': 0, 'libs': []}
+    def_hle_note = ''
+    if def_hle['total']:
+        libs_txt = ', '.join('<code>%s</code> (%d)' % (esc(lib), cnt) for _, lib, cnt in def_hle['libs'])
+        def_hle_note = (
+            '<p><b>Deferred (not targeted now):</b> %d WebKit / JSC / WebRTC functions across %d libraries '
+            'excluded from the active OS HLE totals above: %s.</p>\n'
+            % (def_hle['total'], len(def_hle['libs']), libs_txt)
+        )
 
     hle_block = (
         '<h2 id="os">OS Layers (<code>src/os/</code>)</h2>\n'
         '<table border="1" cellpadding="2">\n<tr><th>OS layer<th>files<th>used by</tr>\n%s\n</table>\n'
-        '<h2 id="hle">OS HLE Function Tables (tracked separately from hardware machines)</h2>\n'
-        '<table border="1" cellpadding="2">\n<tr><th>system<th>table<th>coverage<th>done/total<th>source</tr>\n'
-        '%s\n</table>\n'
+        '<h2 id="hle">OS HLE Function Tables (impl vs stub/unverified vs missing)</h2>\n'
+        '<p>Blue = real handler, Amber = stub / trivial <code>rc-ok</code> / <code>defhle-todo</code> (unverified), '
+        'Grey = unimplemented.</p>\n'
+        '<table border="1" cellpadding="2">\n<tr><th>system<th>table<th>coverage<th>impl / stub / total<th>source</tr>\n'
+        '%s\n</table>\n%s'
         % ('\n'.join(os_rows) or '<tr><td colspan="3">none</td></tr>',
-           '\n'.join(funcs) or '<tr><td colspan="5">none</td></tr>')
+           '\n'.join(funcs) or '<tr><td colspan="5">none</td></tr>',
+           def_hle_note)
     )
 
     intro = (
         '<h1>xspe progress: Core Systems &amp; OS</h1>\n%s\n'
         '<p>At <code>%s</code>. Supports 1-level (<code>src/sys/&lt;board&gt;/</code>) and 2-level '
         '(<code>src/sys/&lt;family&gt;/&lt;board&gt;/</code>) layouts. Components: %s '
-        '(<a href="about.html#components">how each is measured</a>).</p>\n%s'
+        '(<a href="about.html#components">how each is measured</a>).</p>\n%s%s'
         '<h2 id="components">Core Systems (%d machines)</h2>\n'
-        % (nav(), esc(stamp), legend_comp, cat_chart, len(data['machines']))
+        % (nav(), esc(stamp), legend_comp, cat_chart, hle_block, len(data['machines']))
     )
     tbl_hdr = ('<table border="1" cellpadding="2">\n'
                '<tr><th>machine<th>category<th>maturity<th>rec hosts<th>comp<th>done</tr>\n')
 
-    total_single = len((intro + tbl_hdr + '\n'.join(rows) + '\n</table>\n' + hle_block).encode('utf-8')) + 600
-    if total_single <= PAGE_BUDGET:
-        body = intro + tbl_hdr + '\n'.join(rows) + '\n</table>\n' + hle_block
-        return {'machines.html': page('xspe progress: Core Systems & OS', body)}
-
-    chunks = _chunk_rows(rows, max(len(intro.encode('utf-8')) + 1000, 4200))
-    last_size = len(('\n'.join(chunks[-1]) + hle_block).encode('utf-8')) + 1600
-    if last_size > PAGE_BUDGET:
-        chunks.append([])
+    intro_b = len(intro.encode('utf-8')) + 1100
+    chunks = _chunk_rows(rows, intro_b) if intro_b < PAGE_BUDGET - 2000 else [[]] + _chunk_rows(rows, 1800)
     out = {}
     for i, ch in enumerate(chunks, 1):
         fname = 'machines.html' if i == 1 else 'machines-%d.html' % i
         pager = _pager('machines', i, len(chunks))
         head = intro if i == 1 else ('<h1>xspe progress: Core Systems &amp; OS (page %d)</h1>\n%s\n' % (i, nav()))
         tbl = (tbl_hdr + '\n'.join(ch) + '\n</table>\n') if ch else ''
-        tail = hle_block if i == len(chunks) else ''
-        out[fname] = page('xspe progress: Core Systems & OS', '%s%s%s%s%s' % (head, pager, tbl, tail, pager))
+        out[fname] = page('xspe progress: Core Systems & OS', '%s%s%s%s' % (head, pager, tbl, pager))
     return out
 
 
@@ -521,16 +739,17 @@ def devices_pages(data, stamp, have_png=True):
     for k in dv['categories']:
         label = devices.category_label(k)
         for item in dv['by_category'].get(k, ()):
-            used = ', '.join(item['used_by'][:6]) + ('...' if len(item['used_by']) > 6 else '')
-            rows.append('<tr><td><code>%s</code><td>%s<td>%d<td>%s<td>%s'
-                        % (esc(item['id']), esc('%s/' % k), item['files'],
-                           esc(used or 'unit-tested'), esc(item['desc'][:65])))
+            used = ', '.join(item['used_by'][:5]) + ('...' if len(item['used_by']) > 5 else '')
+            t_col = 'ok' if item.get('tested') is True else ('unverified' if item.get('tested') is False else '-')
+            rows.append('<tr><td><code>%s</code><td>%s<td>%d<td>%s<td>%s<td>%s'
+                        % (esc(item['id']), esc('%s/' % k), item['files'], t_col,
+                           esc(used or 'standalone'), esc(item['desc'][:55])))
     intro = ('<h1>xspe progress: Shared Devices (<code>src/dev/</code>)</h1>\n%s\n'
              '<p>%d reusable hardware chips across %d categories at <code>%s</code> '
              '(1-level <code>src/dev/&lt;chip&gt;/</code> &amp; 2-level '
              '<code>src/dev/&lt;category&gt;/&lt;chip&gt;/</code>).</p>\n%s'
              % (nav(), dv['total'], len(dv['categories']), esc(stamp), chart_html))
-    tbl_hdr = '<h2>All Shared Chips</h2>\n<table border="1" cellpadding="2">\n<tr><th>chip<th>cat<th>files<th>wired in<th>description</tr>\n'
+    tbl_hdr = '<h2>All Shared Chips</h2>\n<table border="1" cellpadding="2">\n<tr><th>chip<th>cat<th>files<th>tests<th>wired in<th>description</tr>\n'
     chunks = _chunk_rows(rows, len(intro.encode('utf-8')) + 1100)
     out = {}
     for i, ch in enumerate(chunks, 1):

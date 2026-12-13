@@ -73,7 +73,10 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             src
+            tests/dev
             tests/golden
+            tests/isa
+            tests/sys
             tools/ctil/resolute
       # the progress map's history (one point a day of xspe's main): the days measured before, for this version of
       # the tool; a new key each run so the cache follows the days, restored from the newest of the same tool
