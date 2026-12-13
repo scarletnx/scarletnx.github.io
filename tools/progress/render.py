@@ -10,9 +10,9 @@ from treemap import squarify
 
 WIDTH = 1000
 STYLE = '''<style>
-.bg{fill:#ffffff}.tx{fill:#1f2328;stroke:#ffffff}.on{fill:#2da44e}.off{fill:#c9d1d9}.gl{stroke:#ffffff}
+.bg{fill:#ffffff}.tx{fill:#1f2328;stroke:#ffffff}.on{fill:#2da44e}.rd{fill:#0969da}.off{fill:#c9d1d9}.gl{stroke:#ffffff}
 .lb{fill:#1f2328;stroke:#ffffff}.nt{fill:#59636e;stroke:none}
-@media (prefers-color-scheme:dark){.bg{fill:#0d1117}.tx{fill:#f0f6fc;stroke:#0d1117}.on{fill:#2ea043}
+@media (prefers-color-scheme:dark){.bg{fill:#0d1117}.tx{fill:#f0f6fc;stroke:#0d1117}.on{fill:#2ea043}.rd{fill:#4493f8}
 .off{fill:#656c76}.gl{stroke:#0d1117}.lb{fill:#ffffff;stroke:#0d1117}.nt{fill:#9198a1}}
 text{font-family:sans-serif;paint-order:stroke;stroke-linejoin:round}
 </style>'''
@@ -51,8 +51,9 @@ class Svg:
                         % (x, y, size, cls, w, esc(s)))
 
     def tile(self, x, y, w, h, t):
-        """one tile: its cells, done first, then the others; a grid over them; its label; its title"""
+        """one tile: its cells, done first, optional ready second, then the others; a grid over them; its label; its title"""
         n, d = t['total'], t['done']
+        rd = t.get('ready', 0)
         self.out.append('<g><title>%s</title>' % esc(t['title']))
         x, y, w, h = x + 1, y + 1, max(w - 2, 0), max(h - 2, 0)
         if n > 0 and w > 0 and h > 0:
@@ -71,6 +72,8 @@ class Svg:
                                     % (x, y + full * ch, part * cw, ch, cls, extra))
 
             shape(n, 'off')
+            if rd > 0:
+                shape(min(n, d + rd), 'rd')
             shape(d, 'on')
             if cw >= 2.5 and ch >= 2.5:
                 self.ids += 1
@@ -125,11 +128,11 @@ def section_box(svg, sec, x, y, w):
     return top + h - y + 10
 
 
-def svg(panels):
+def svg(panels, width=WIDTH):
     """the whole map: each panel a heading and its sections; a section with half=True shares its row
     with the next one that has it"""
     s = Svg()
-    return s.done(draw_panels(s, panels, WIDTH))
+    return s.done(draw_panels(s, panels, width), width=width)
 
 
 def draw_panels(s, panels, width, y=0):
