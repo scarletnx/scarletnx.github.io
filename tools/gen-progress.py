@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """xspe's progress tracker: measured live from an xspe checkout, rendered directly as plain
-paginated HTML (top summary + pure-HTML history chart + squares-only body grids, no JS, no CSS,
-no inline SVG, no chart images, strictly < 16 KB per page) plus the optional detail cell map
-(detail.svg / detail.png), history.svg / history.png, and README badges.
+paginated HTML (top summary + pure-HTML history chart + true 1:1 squares-only body grids, no JS,
+no CSS, no inline SVG, no chart images, strictly < 16 KB per page) while still generating and
+retaining progress.svg/.png, detail.svg/.png, history.svg/.png, and README badges.
 
     tools/gen-progress.py XSPE OUT [--history FILE] [--ref main] [--scratch DIR]
 
@@ -72,16 +72,21 @@ def main(argv=None):
     print('%-14s %6d/%-6d %6.2f%% (%d/%d sets)' % (
         'mame_drivers', md_d[0], md_d[1], render.pct(*md_d), md_s[0], md_s[1]))
 
-    # Optional deep-dive treemap cell map (overview & 5 category charts render directly as pure HTML)
+    # Generate and retain SVG + PNG exports (HTML pages display directly in pure HTML without <img>)
+    ov_panels = progress.panels(data)
+    progress_svg_path = os.path.join(a.out, 'progress.svg')
     detail_svg_path = os.path.join(a.out, 'detail.svg')
-    write(detail_svg_path, render.detail_svg(progress.panels(data), progress.detail_panels(data)))
+    write(progress_svg_path, render.svg(ov_panels))
+    write(detail_svg_path, render.detail_svg(ov_panels, progress.detail_panels(data)))
 
     note = ''
     try:
-        have_png = png(detail_svg_path) is not None
-        if not have_png:
+        have_png = png(progress_svg_path) is not None
+        if have_png:
+            png(detail_svg_path)
+        else:
             note = 'no rsvg-convert where the site was made'
-            print('gen-progress: no rsvg-convert, no PNG for detail/history maps', file=sys.stderr)
+            print('gen-progress: no rsvg-convert, no PNG for SVG exports', file=sys.stderr)
     except (OSError, subprocess.CalledProcessError) as e:
         have_png, note = False, 'rsvg-convert failed (%s)' % e
         print('gen-progress: %s' % note, file=sys.stderr)

@@ -3,9 +3,9 @@
 <h1>xspe progress: what it counts</h1>
 <p>Measured live from xspe's source tree by <code>tools/gen-progress.py</code> (Python 3 standard library only)
 every time the site builds. Every page follows a consistent top-summary to body layout rendered directly in plain
-HTML using square-cell grids (1:1 per ISA, host, machine, device and ISA group; <code>1 sq = 1k</code> only for
-multi-thousand HLE and MAME catalogs, plus a pure-HTML daily history square chart) with zero CSS, zero JavaScript,
-zero inline SVG, zero chart images, and strictly under 16 KB per page.</p>
+HTML using genuine 1:1 square-cell grids (1 square per ISA, host, machine, OS HLE table, deferred WebKit library,
+shared device, ISA group, or MAME category — zero <code>1=N</code> scaling anywhere — plus a pure-HTML daily history
+square chart) with zero CSS, zero JavaScript, zero inline SVG, zero chart images, and strictly under 16 KB per page.</p>
 <ul>
 <li><a href="#isas">Chart 1: Guest ISAs</a></li>
 <li><a href="#hosts">Chart 2: Host Targets</a></li>
@@ -71,10 +71,12 @@ against live <code>xspe</code> <code>src/isa/</code>, <code>src/dev/</code> and 
 Every driver is categorized and marked <b>Active</b> (board in <code>src/sys/</code>), <b>Ready</b> (all required CPUs
 and tracked silicon chips already in <code>xspe</code>), <b>Missing chips</b>, or <b>MAME skeleton</b>.</p>
 
-<h2><a name="detail">The detail cell map &amp; badges</a></h2>
-<p><code>detail.svg</code> / <code>detail.png</code> (1600 px wide) shows every ISA group and OS HLE library at 1 cell
-per instruction or function, laid out with squarified treemaps and bottom-left packing. PNGs are rendered with
-<code>rsvg-convert</code> (and 64-colour reduced by GraphicsMagick <code>gm</code> when installed). For incomplete ISAs,
-<code>isa/&lt;name&gt;.html</code> lists every instruction group and every remaining instruction name directly in HTML.
-Flat SVG badges (<code>badge-isas.svg</code>, <code>badge-machines.svg</code>, <code>badge-functions.svg</code>,
-<code>badge-mame.svg</code>) are generated beside the pages for README embedding.</p>
+<h2><a name="detail">SVG/PNG exports &amp; badges</a></h2>
+<p><code>progress.svg</code> / <code>progress.png</code> (overview treemap), <code>detail.svg</code> /
+<code>detail.png</code> (1600 px wide, every ISA group and OS HLE library at 1 cell per form), and
+<code>history.svg</code> / <code>history.png</code> are all generated and retained alongside the pure-HTML pages for
+linking and external embeds. PNGs are rendered with <code>rsvg-convert</code> (and 64-colour reduced by
+GraphicsMagick <code>gm</code> when installed). For incomplete ISAs, <code>isa/&lt;name&gt;.html</code> lists every
+instruction group and every remaining instruction name directly in HTML. Flat SVG badges (<code>badge-isas.svg</code>,
+<code>badge-machines.svg</code>, <code>badge-functions.svg</code>, <code>badge-mame.svg</code>) are generated beside
+the pages for README embedding.</p>

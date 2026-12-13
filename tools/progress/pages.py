@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The progress map's pages, pure plain HTML as every page of the site (tools/check-site.py):
 no CSS, no style attributes, no JavaScript, no inline SVG, no chart images, strictly under 16 KB.
-Every visual chart (overview, category maps, and daily history) uses pure-HTML square-cell grids
-(classic bgcolor table cells, 1:1 wherever feasible; 1 sq = 1k only for multi-thousand catalogs)."""
+Every visual map uses genuine 1:1 pure-HTML square-cell grids (no scaled 1=N grids anywhere),
+plus a pure-HTML daily history square chart; SVG/PNG exports remain generated and linked."""
 
 import html
 import os
@@ -76,17 +76,6 @@ def html_square_grid(cells, cols=30, cell_pad=4, table_title=''):
     t_attr = ' title="%s"' % esc(table_title) if table_title else ''
     return '<table border="0" cellspacing="2" cellpadding="%d"%s>\n%s\n</table>\n' % (
         cell_pad, t_attr, '\n'.join(rows))
-
-
-def html_scale_grid(segments, unit=1000, cols=30, cell_pad=4, table_title=''):
-    """scaled pure-HTML square grid (1 sq = UNIT items) used only for multi-thousand catalogs."""
-    cells = []
-    for cnt, ck, _ in segments:
-        if cnt <= 0:
-            continue
-        n = max(1, int(round(cnt / float(unit))))
-        cells.extend([(ck, '')] * n)
-    return html_square_grid(cells, cols=cols, cell_pad=cell_pad, table_title=table_title)
 
 
 def html_history_chart(points, max_cols=20, rows=8, cell_pad=3):
@@ -221,10 +210,57 @@ def _dev_cells(data, category=None):
     return [(ck, tip) for _, _, _, ck, tip in cells]
 
 
+def _hle_cells(data):
+    """1:1 square cells for Active OS HLE tables (1 square per OS HLE table/subsystem)."""
+    cells = []
+    for system, tables in sorted(data['functions'].items()):
+        for tb in tables:
+            d, tot = tb['done'], tb['total']
+            st = tb.get('stub', 0)
+            if tot <= 0 or (d <= 0 and st <= 0):
+                rank, ck = 3, 'off'
+            elif d >= tot:
+                rank, ck = 0, 'g'
+            elif d * 2 >= tot:
+                rank, ck = 1, 'b'
+            else:
+                rank, ck = 2, 'y'
+            cells.append((rank, system, tb['name'], ck,
+                          '%s %s (%d impl, %d stub / %d)' % (system, tb['name'], d, st, tot)))
+    cells.sort(key=lambda x: (x[0], x[1], x[2]))
+    return [(ck, tip) for _, _, _, ck, tip in cells]
+
+
+def _webkit_cells(data):
+    """1:1 square cells for Deferred WebKit / Browser libraries (1 square per library)."""
+    def_hle = data.get('deferred_hle') or {'total': 0, 'libs': []}
+    return [('sk', '%s (0/%d)' % (lib, cnt)) for _, lib, cnt in def_hle['libs']]
+
+
+def _mame_cat_cells(data):
+    """1:1 square cells for MAME Oracle categories (1 square per category)."""
+    by_cat = data['mame']['by_category']
+    cells = []
+    for ck, clabel in mame_mod.CATEGORIES:
+        r = by_cat[ck]
+        sd = r['status_drivers']
+        if sd['active'] > 0:
+            rank, col = 0, 'g'
+        elif sd['ready'] > 0:
+            rank, col = 1, 'b'
+        elif sd['missing'] > 0:
+            rank, col = 2, 'off'
+        else:
+            rank, col = 3, 'sk'
+        cells.append((rank, clabel, col, '%s: %d act, %d rdy / %d drvs' % (clabel, sd['active'], sd['ready'], r['drivers'])))
+    cells.sort(key=lambda x: (x[0], x[1]))
+    return [(col, tip) for _, _, col, tip in cells]
+
+
 def index(data, stamp, have_png=True, note='', points=None):
     """Main overview: Top Summary (compact rollup table + pure-HTML history chart) followed by
-    Body (consistent 1:1 / 1k-scaled square-cell grids + incomplete ISAs list).
-    Zero progress bars, zero duplicated info, zero CSS/JS/images, strictly < 16 KB."""
+    Body (genuine 1:1 square-cell grids + incomplete ISAs list).
+    Zero progress bars, zero 1=N scaling, zero duplicated info, zero CSS/JS/images, strictly < 16 KB."""
     t = data['totals']
     tr = data['tiers']
     h = data['hosts']
@@ -280,7 +316,10 @@ def index(data, stamp, have_png=True, note='', points=None):
     isa_cells = _isa_cells(data)
     host_cells = _host_cells(data)
     sys_cells = _sys_cells(data)
+    hle_cells = _hle_cells(data)
+    wk_cells = _webkit_cells(data)
     dev_cells = _dev_cells(data)
+    mame_cells = _mame_cat_cells(data)
 
     incomplete = sorted(((v['total'] - v['done'], n, v) for n, v in data['isas'].items()
                          if v['total'] > 0 and v['done'] < v['total']),
@@ -322,7 +361,7 @@ def index(data, stamp, have_png=True, note='', points=None):
         ('sk', 'Skeleton / Deferred'),
     ])
 
-    def build_body(title_mode='all', unit=1000, hist_cols=20, hist_rows=8):
+    def build_body(title_mode='all', hist_cols=20, hist_rows=8):
         def prep(cells, mode):
             if mode == 'full':
                 return cells
@@ -338,49 +377,34 @@ def index(data, stamp, have_png=True, note='', points=None):
                 % (esc(d0), esc(d1), html_history_chart(points, max_cols=hist_cols, rows=hist_rows, cell_pad=3))
             )
 
-        u_lbl = '%dk' % (unit // 1000) if unit >= 1000 and unit % 1000 == 0 else str(unit)
-        hle_grid = html_scale_grid(
-            [(fd, 'b', 'impl'), (fs, 'y', 'stub'), (fu, 'off', 'missing')],
-            unit=unit, cols=30, cell_pad=4,
-            table_title='OS HLE: %d impl, %d stub, %d missing (1 sq = %s)' % (fd, fs, fu, u_lbl),
-        )
         wk_block = ''
-        if def_hle['total']:
-            wk_grid = html_scale_grid(
-                [(def_done_sum, 'b', 'impl'), (def_hle['total'] - def_done_sum, 'sk', 'deferred')],
-                unit=unit, cols=30, cell_pad=4,
-                table_title='Deferred WebKit: %d/%d (1 sq = %s)' % (def_done_sum, def_hle['total'], u_lbl),
-            )
-            wk_block = '<p><b>3d. <a href="machines.html#webkit">Deferred: WebKit / Browser</a></b> (1 sq = %s)</p>\n%s' % (u_lbl, wk_grid)
-        mame_grid = html_scale_grid(
-            [(mss['active'], 'g', 'active'), (mss['ready'], 'b', 'ready'),
-             (mss['missing'], 'off', 'missing'), (mss['skeleton'], 'sk', 'skeleton')],
-            unit=unit, cols=30, cell_pad=4,
-            table_title='MAME sets: %d act, %d rdy, %d miss, %d skel (1 sq = %s)'
-                        % (mss['active'], mss['ready'], mss['missing'], mss['skeleton'], u_lbl),
-        )
+        if wk_cells:
+            wk_block = ('<p><b>3d. <a href="machines.html#webkit">Deferred: WebKit / Browser</a></b></p>\n%s'
+                        % html_square_grid(prep(wk_cells, 'full' if title_mode != 'none' else 'none'), cols=30, cell_pad=4))
 
         m_isa = 'full' if title_mode == 'all' else ('short' if title_mode == 'short' else 'none')
         m_host = 'full' if title_mode in ('all', 'short', 'sys') else 'none'
         m_sys = 'full' if title_mode in ('all', 'short', 'sys') else 'none'
         m_dev = 'full' if title_mode == 'all' else ('short' if title_mode == 'short' else 'none')
+        m_small = 'full' if title_mode != 'none' else 'none'
 
         grids = (
             '<h2>Map</h2>\n%s'
             '<p><b>1. <a href="isas.html">Guest ISAs</a></b></p>\n%s'
             '<p><b>2. <a href="hosts.html">Host Targets</a></b></p>\n%s'
             '<p><b>3a. <a href="machines.html">Core Systems</a></b></p>\n%s'
-            '<p><b>3c. <a href="machines.html#hle">OS HLE (Active)</a></b> (1 sq = %s)</p>\n%s'
+            '<p><b>3c. <a href="machines.html#hle">OS HLE (Active)</a></b></p>\n%s'
             '%s'
             '<p><b>4. <a href="devices.html">Shared Devices</a></b></p>\n%s'
-            '<p><b>5. <a href="mame.html">MAME Oracle</a></b> (1 sq = %s)</p>\n%s'
+            '<p><b>5. <a href="mame.html">MAME Oracle</a></b></p>\n%s'
             % (legend,
                html_square_grid(prep(isa_cells, m_isa), cols=30, cell_pad=4),
                html_square_grid(prep(host_cells, m_host), cols=30, cell_pad=4),
                html_square_grid(prep(sys_cells, m_sys), cols=30, cell_pad=4),
-               u_lbl, hle_grid, wk_block,
+               html_square_grid(prep(hle_cells, m_small), cols=30, cell_pad=4),
+               wk_block,
                html_square_grid(prep(dev_cells, m_dev), cols=30, cell_pad=4),
-               u_lbl, mame_grid)
+               html_square_grid(prep(mame_cells, m_small), cols=30, cell_pad=4))
         )
 
         return (
@@ -393,15 +417,15 @@ def index(data, stamp, have_png=True, note='', points=None):
             '%s%s%s%s'
             '<p><b>Native recomp:</b> multi-host (<code>x86</code>+<code>a64</code>+<code>i386</code>): %s; '
             '<code>x86</code>/<code>i386</code>: %s.</p>\n'
-            '<p><a href="detail.png">Detail cell map</a> (<a href="detail.svg">SVG</a>) | '
-            '<a href="history.html">Daily history</a>.</p>\n%s'
+            '<p><b>Images:</b> <a href="progress.png">overview</a> (<a href="progress.svg">SVG</a>) | '
+            '<a href="detail.png">detail map</a> (<a href="detail.svg">SVG</a>) | '
+            '<a href="history.html">daily history</a> (<a href="history.png">PNG</a> / <a href="history.svg">SVG</a>).</p>\n%s'
             % (esc(stamp), nav(), '\n'.join(sum_rows), hist_block, grids, inc_block, unv_html,
                multi_list, x86_list,
                '' if have_png else '<p>No PNG this time: %s.</p>\n' % esc(note or 'no rsvg-convert where it was made'))
         )
 
-    for cfg in (('all', 1000, 20, 8), ('short', 1000, 20, 8), ('sys', 1000, 18, 6),
-                ('none', 1000, 16, 6), ('none', 1000, 12, 5), ('none', 2000, 0, 0)):
+    for cfg in (('all', 20, 8), ('short', 20, 8), ('sys', 18, 6), ('none', 16, 6), ('none', 12, 5), ('none', 0, 0)):
         out_html = page('xspe progress', build_body(*cfg))
         if len(out_html.encode('utf-8')) <= 15900:
             break
@@ -703,12 +727,7 @@ def machines_pages(data, stamp, comp_labels, have_png=True):
         os_rows.append('<tr><td><code>src/os/%s</code><td>%d .lisp<td>%s'
                        % (esc(oname), ov['files'], esc(', '.join(ov['used_by']) or 'shared')))
 
-    fd, ft = data['totals']['functions']
-    fs = data['totals'].get('functions_stub', [0, 0])[0]
-    fu = max(0, ft - fd - fs)
-    hle_grid = html_scale_grid([(fd, 'b', 'impl'), (fs, 'y', 'stub'), (fu, 'off', 'missing')],
-                               unit=1000, cols=30, cell_pad=4,
-                               table_title='OS HLE: %d impl, %d stub, %d missing (1 sq = 1k)' % (fd, fs, fu))
+    hle_grid = html_square_grid(_hle_cells(data), cols=30, cell_pad=4)
     funcs = []
     for system, tables in sorted(data['functions'].items()):
         by = data['shared'].get(system, {}).get('shared_by')
@@ -721,12 +740,11 @@ def machines_pages(data, stamp, comp_labels, have_png=True):
     def_hle = data.get('deferred_hle') or {'total': 0, 'libs': []}
     def_hle_block = ''
     if def_hle['total']:
-        wk_grid = html_scale_grid([(def_hle['total'], 'sk', 'deferred')], unit=1000, cols=30, cell_pad=4,
-                                  table_title='Deferred WebKit: 0/%d (1 sq = 1k)' % def_hle['total'])
+        wk_grid = html_square_grid(_webkit_cells(data), cols=30, cell_pad=4)
         wk_rows = ['<tr><td>%s<td><code>%s</code><td align="right">0 / %d (0.00%%)</tr>'
                    % (esc(sysn), esc(lib), cnt) for sysn, lib, cnt in def_hle['libs']]
         def_hle_block = (
-            '<h2 id="webkit">Deferred: WebKit / Browser Engine (%d funcs, %d libs — not targeted now; 1 sq = 1k)</h2>\n%s'
+            '<h2 id="webkit">Deferred: WebKit / Browser Engine (%d funcs, %d libs — not targeted now)</h2>\n%s'
             '<table border="1" cellpadding="2">\n<tr><th>system<th>library<th>done / total</tr>\n%s\n</table>\n'
             % (def_hle['total'], len(def_hle['libs']), wk_grid, '\n'.join(wk_rows))
         )
@@ -734,7 +752,7 @@ def machines_pages(data, stamp, comp_labels, have_png=True):
     hle_block = (
         '<h2 id="os">OS Layers (<code>src/os/</code>)</h2>\n'
         '<table border="1" cellpadding="2">\n<tr><th>OS layer<th>files<th>used by</tr>\n%s\n</table>\n'
-        '<h2 id="hle">OS HLE (Active, game-facing; 1 sq = 1k)</h2>\n%s'
+        '<h2 id="hle">OS HLE (Active, game-facing)</h2>\n%s'
         '<table border="1" cellpadding="2">\n<tr><th>system<th>table<th>impl / stub / total<th>%%<th>source</tr>\n'
         '%s\n</table>\n%s'
         % ('\n'.join(os_rows) or '<tr><td colspan="3">none</td></tr>',
@@ -857,46 +875,48 @@ def mame_pages(data, stamp, have_png=True):
     for ck, clabel in mame_mod.CATEGORIES:
         r = by_cat[ck]
         sd = r['status_drivers']
-        ss = r['status_sets']
-        sgrid = html_scale_grid(
-            [(ss['active'], 'g', 'active'), (ss['ready'], 'b', 'ready'),
-             (ss['missing'], 'off', 'missing'), (ss['skeleton'], 'sk', 'skeleton')],
-            unit=1000, cols=16, cell_pad=4,
-            table_title='%s sets: %d act, %d rdy, %d miss, %d skel (1 sq = 1k)'
-                        % (clabel, ss['active'], ss['ready'], ss['missing'], ss['skeleton']),
-        )
         cat_rows.append(
-            '<tr><td><a href="mame/%s.html">%s</a> (%d p.)<td>%s'
+            '<tr><td><a href="mame/%s.html">%s</a> (%d p.)'
             '<td align="right">%d (%d/%d/%d/%d)<td align="right">%d (%d+%d)'
-            % (ck, esc(clabel), cat_pages[ck], sgrid,
+            % (ck, esc(clabel), cat_pages[ck],
                r['drivers'], sd['active'], sd['ready'], sd['missing'], sd['skeleton'],
                r['sets'], r['parents'], r['clones'])
         )
     msd = md['status_drivers']
     cat_rows.append(
-        '<tr><td><b>Total</b><td>-<td align="right"><b>%d (%d/%d/%d/%d)</b>'
+        '<tr><td><b>Total</b><td align="right"><b>%d (%d/%d/%d/%d)</b>'
         '<td align="right"><b>%d (%d+%d)</b>'
         % (tot_d, msd['active'], msd['ready'], msd['missing'], msd['skeleton'],
            tot_s, md['totals']['parents'], md['totals']['clones'])
+    )
+
+    active_cells = [('g', '%s (%s)' % (e['d'], e['xspe']))
+                    for e in sorted(all_drvs, key=lambda x: x['d']) if e['st'] == 'active']
+    active_block = (
+        '<h2>Active MAME drivers in <code>xspe</code> (%d)</h2>\n%s'
+        % (len(active_cells), html_square_grid(active_cells, cols=30, cell_pad=4))
+        if active_cells else ''
     )
 
     top_cpus = ', '.join('<code>%s</code> (%d)' % (esc(k), v) for k, v in md.get('top_missing_cpus', [])[:12]) or 'none'
     top_devs = ', '.join('<code>%s</code> (%d)' % (esc(k), v) for k, v in md.get('top_missing_devs', [])[:12]) or 'none'
     legend = html_legend([('g', 'Active in xspe'), ('b', 'Ready (CPUs+chips in xspe)'),
                           ('off', 'Missing chips'), ('sk', 'MAME skeleton')])
+    cat_grid = html_square_grid(_mame_cat_cells(data), cols=30, cell_pad=4)
 
     body = (
         '<h1>xspe progress: Full MAME Oracle Coverage</h1>\n%s\n'
         '<p><b>%d driver families</b> covering <b>%d machine sets</b> (%d parents + %d clones) from '
-        '<code>%s</code>, cross-linked live against <code>xspe</code> at <code>%s</code>.</p>\n%s'
-        '<h2>By Category (1 sq = 1k sets)</h2>\n'
+        '<code>%s</code>, cross-linked live against <code>xspe</code> at <code>%s</code>.</p>\n%s%s'
+        '<h2>By Category</h2>\n'
         '<table border="1" cellpadding="2" cellspacing="0">\n'
-        '<tr><th>category<th>sets map<th>drivers (act/rdy/miss/skel)<th>sets (P+C)</tr>\n%s\n</table>\n'
+        '<tr><th>category<th>drivers (act/rdy/miss/skel)<th>sets (P+C)</tr>\n%s\n</table>\n'
+        '%s'
         '<h2>Highest-Leverage Missing Silicon (by driver count)</h2>\n'
         '<p><b>Top missing CPUs:</b> %s.<br><b>Top missing shared chips:</b> %s.</p>'
         % (nav(), tot_d, tot_s, md['totals']['parents'], md['totals']['clones'],
-           esc(md.get('source', '')), esc(stamp), legend,
-           '\n'.join(cat_rows), top_cpus, top_devs)
+           esc(md.get('source', '')), esc(stamp), legend, cat_grid,
+           '\n'.join(cat_rows), active_block, top_cpus, top_devs)
     )
     out['mame.html'] = page('xspe progress: Full MAME Oracle', body)
     return out
