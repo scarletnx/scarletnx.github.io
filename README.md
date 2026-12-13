@@ -110,12 +110,13 @@ xspe is across every architectural layer, measured live from an xspe tree by `to
 in `tools/progress/` (Python 3 stdlib only):
 
 - **Plain static HTML + squarified treemap SVGs/PNGs (`< 16 KB` per page, no CSS, no JS, no inline `<svg>`):**
-  follows the site's original treemap design — `index.html` shows the flat badges, a clean separated summary table,
-  and `progress.png` (linked to `progress.svg`); `detail.png`/`detail.svg` shows every ISA group and OS HLE library at
-  1 cell per form; `mame.html` shows `mame.png`/`mame.svg` drawing all 43,616 MAME machine sets (1 square per set) and
-  3,418 driver families; `history.html` shows `history.png`/`history.svg` line curves + daily log; and every category
-  page (`isas.html`, `hosts.html`, `machines.html`, `devices.html`, `isa/*.html`, `mame/*.html`) uses plain HTML
-  tables auto-paginated under `tools/check-site.py`'s 16 KB cap.
+  follows the site's original treemap design — every page embeds its own `.png` (linked to `.svg`, with crisp SVG
+  colour-swatch legends): `index.html` (`progress.png`), `isas.html` (`isas.png`, grouped by CPUs/GPUs/APIs/DSPs+VMs),
+  `hosts.html` (`hosts.png`), `machines.html` (`machines.png`, grouped by console/handheld/computer/mainframe/OS
+  category + active OS HLE + deferred WebKit), `devices.html` (`devices.png`, grouped by `src/dev/` category),
+  `mame.html` (`mame.png`, drawing all 43,616 MAME machine sets and 3,418 driver families), `history.html`
+  (`history.png`), plus `detail.png`/`detail.svg` and `badge-*.svg`, with plain HTML tables auto-paginated under
+  `tools/check-site.py`'s 16 KB cap.
 - **Self-maintaining auto-discovery:**
   - *Guest ISAs (`scan.py`, `rules.py`):* uses explicit rules for external tables (Sail, SDM, binutils, Mesa) and
     automatically discovers any new ISA in `src/isa/` via `DEF*ENC`, self-defining `DEF*` macros (with `-refused` /

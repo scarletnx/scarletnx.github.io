@@ -3,9 +3,10 @@
 <h1>xspe progress: what it counts</h1>
 <p>Measured live from xspe's source tree by <code>tools/gen-progress.py</code> (Python 3 standard library only)
 every time the site builds. The pages are plain HTML (no CSS, no JavaScript, no inline SVG, under 16 KB each) beside
-squarified treemap SVGs/PNGs (<code>progress.svg</code>/<code>.png</code>, <code>detail.svg</code>/<code>.png</code>,
-<code>mame.svg</code>/<code>.png</code> drawing all 43,616 MAME machine sets at 1 cell per set, and
-<code>history.svg</code>/<code>.png</code>) with each architectural layer kept in its own denominator.</p>
+squarified treemap SVGs/PNGs with built-in colour-swatch legends for every page
+(<code>progress</code>, <code>isas</code>, <code>hosts</code>, <code>machines</code>, <code>devices</code>,
+<code>mame</code> drawing all 43,616 MAME machine sets at 1 cell per set, <code>detail</code>, and
+<code>history</code>), with each architectural layer kept in its own denominator.</p>
 <ul>
 <li><a href="#isas">Chart 1: Guest ISAs</a></li>
 <li><a href="#hosts">Chart 2: Host Targets</a></li>
@@ -72,11 +73,12 @@ Every driver is categorized and marked <b>Active</b> (board in <code>src/sys/</c
 and tracked silicon chips already in <code>xspe</code>), <b>Missing chips</b>, or <b>MAME skeleton</b>.</p>
 
 <h2><a name="detail">SVG/PNG maps &amp; badges</a></h2>
-<p><code>progress.svg</code> / <code>progress.png</code> (overview treemap), <code>detail.svg</code> /
-<code>detail.png</code> (1600 px wide, every ISA group and OS HLE library at 1 cell per form),
-<code>mame.svg</code> / <code>mame.png</code> (all 43,616 MAME machine sets and 3,418 driver families at 1 cell each),
-and <code>history.svg</code> / <code>history.png</code> (daily line curves) are generated alongside the plain HTML
-pages. PNGs are rendered with <code>rsvg-convert</code> (and 64-colour reduced by GraphicsMagick <code>gm</code> when
-installed). For incomplete ISAs, <code>isa/&lt;name&gt;.html</code> lists every instruction group and every remaining
-instruction name directly in HTML. Flat SVG badges (<code>badge-isas.svg</code>, <code>badge-machines.svg</code>,
-<code>badge-functions.svg</code>, <code>badge-mame.svg</code>) are generated beside the pages.</p>
+<p>Every page has its own SVG/PNG map with built-in colour-swatch legends: <code>progress</code> (overview),
+<code>isas</code> (by role: CPUs, GPUs, APIs, DSPs/VMs), <code>hosts</code> (4 host layers),
+<code>machines</code> (by system category + active OS HLE + deferred WebKit), <code>devices</code> (by
+<code>src/dev/</code> category), <code>mame</code> (all 43,616 machine sets and 3,418 driver families at 1 cell
+each), <code>detail</code> (1600 px wide, every ISA group and OS HLE library at 1 cell per form), and
+<code>history</code> (daily line curves). PNGs are rendered with <code>rsvg-convert</code> (and 64-colour reduced by
+GraphicsMagick <code>gm</code> when installed). Flat SVG badges (<code>badge-isas.svg</code>,
+<code>badge-machines.svg</code>, <code>badge-functions.svg</code>, <code>badge-mame.svg</code>) are generated beside
+the pages.</p>

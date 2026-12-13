@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """xspe's progress tracker: measured live from an xspe checkout, rendered as treemap SVGs/PNGs
-(progress.svg/.png, detail.svg/.png, mame.svg/.png with all 43,616 MAME machine sets, history.svg/.png,
-and README badges) beside plain paginated HTML pages (no JS, no CSS, no inline SVG, < 16 KB each).
+(progress, isas, hosts, machines, devices, mame with all 43,616 MAME sets, detail, history, and
+README badges) beside plain paginated HTML pages (no JS, no CSS, no inline SVG, < 16 KB each).
 
     tools/gen-progress.py XSPE OUT [--history FILE] [--ref main] [--scratch DIR]
 
@@ -71,21 +71,26 @@ def main(argv=None):
     print('%-14s %6d/%-6d %6.2f%% (%d/%d sets)' % (
         'mame_drivers', md_d[0], md_d[1], render.pct(*md_d), md_s[0], md_s[1]))
 
-    # Generate SVG + PNG treemaps (progress.svg, detail.svg, mame.svg with all 43,616 sets)
+    # Generate SVG + PNG treemaps for overview and every category page (with real colour-swatch legends)
     ov_panels = progress.panels(data)
-    progress_svg_path = os.path.join(a.out, 'progress.svg')
-    detail_svg_path = os.path.join(a.out, 'detail.svg')
-    mame_svg_path = os.path.join(a.out, 'mame.svg')
-    write(progress_svg_path, render.svg(ov_panels))
-    write(detail_svg_path, render.detail_svg(ov_panels, progress.detail_panels(data)))
-    write(mame_svg_path, render.svg(progress.mame_panels(data), width=1200))
+    svgs = (
+        ('progress.svg', render.svg(ov_panels)),
+        ('isas.svg', render.svg(progress.isas_panels(data))),
+        ('hosts.svg', render.svg(progress.hosts_panels(data, compact=False))),
+        ('machines.svg', render.svg(progress.machines_panels(data))),
+        ('devices.svg', render.svg(progress.devices_panels(data, compact=False))),
+        ('mame.svg', render.svg(progress.mame_panels(data), width=1200)),
+        ('detail.svg', render.detail_svg(ov_panels, progress.detail_panels(data))),
+    )
+    for fname, content in svgs:
+        write(os.path.join(a.out, fname), content)
 
     note = ''
     try:
-        have_png = png(progress_svg_path) is not None
+        have_png = png(os.path.join(a.out, 'progress.svg')) is not None
         if have_png:
-            png(detail_svg_path)
-            png(mame_svg_path)
+            for fname, _ in svgs[1:]:
+                png(os.path.join(a.out, fname))
         else:
             note = 'no rsvg-convert where the site was made'
             print('gen-progress: no rsvg-convert, no PNG: the pages show the SVGs', file=sys.stderr)

@@ -10,9 +10,9 @@ from treemap import squarify
 
 WIDTH = 1000
 STYLE = '''<style>
-.bg{fill:#ffffff}.tx{fill:#1f2328;stroke:#ffffff}.on{fill:#2da44e}.rd{fill:#0969da}.off{fill:#c9d1d9}.gl{stroke:#ffffff}
+.bg{fill:#ffffff}.tx{fill:#1f2328;stroke:#ffffff}.on{fill:#2da44e}.rd{fill:#0969da}.st{fill:#bf8700}.off{fill:#c9d1d9}.gl{stroke:#ffffff}
 .lb{fill:#1f2328;stroke:#ffffff}.nt{fill:#59636e;stroke:none}
-@media (prefers-color-scheme:dark){.bg{fill:#0d1117}.tx{fill:#f0f6fc;stroke:#0d1117}.on{fill:#2ea043}.rd{fill:#4493f8}
+@media (prefers-color-scheme:dark){.bg{fill:#0d1117}.tx{fill:#f0f6fc;stroke:#0d1117}.on{fill:#2ea043}.rd{fill:#4493f8}.st{fill:#d29922}
 .off{fill:#656c76}.gl{stroke:#0d1117}.lb{fill:#ffffff;stroke:#0d1117}.nt{fill:#9198a1}}
 text{font-family:sans-serif;paint-order:stroke;stroke-linejoin:round}
 </style>'''
@@ -50,10 +50,21 @@ class Svg:
         self.out.append('<text x="%.1f" y="%.1f" font-size="%d" class="%s" stroke-width="3"%s>%s</text>'
                         % (x, y, size, cls, w, esc(s)))
 
+    def legend(self, x, y, items):
+        """draw a crisp inline colour-swatch legend [(css_class, label), ...] at X, Y"""
+        cx = x
+        for cls, label in items:
+            self.out.append('<rect x="%.1f" y="%.1f" width="10" height="10" rx="1" class="%s"/>'
+                            % (cx, y - 9, cls))
+            self.out.append('<text x="%.1f" y="%.1f" font-size="11" class="nt">%s</text>'
+                            % (cx + 14, y, esc(label)))
+            cx += 14 + len(label) * 6.3 + 16
+
     def tile(self, x, y, w, h, t):
-        """one tile: its cells, done first, optional ready second, then the others; a grid over them; its label; its title"""
+        """one tile: its cells, done first, optional ready/stub next, then others; a grid over them; label; title"""
         n, d = t['total'], t['done']
         rd = t.get('ready', 0)
+        st = t.get('stub', 0)
         self.out.append('<g><title>%s</title>' % esc(t['title']))
         x, y, w, h = x + 1, y + 1, max(w - 2, 0), max(h - 2, 0)
         if n > 0 and w > 0 and h > 0:
@@ -72,6 +83,8 @@ class Svg:
                                     % (x, y + full * ch, part * cw, ch, cls, extra))
 
             shape(n, 'off')
+            if st > 0:
+                shape(min(n, d + rd + st), 'st')
             if rd > 0:
                 shape(min(n, d + rd), 'rd')
             shape(d, 'on')
@@ -141,7 +154,10 @@ def draw_panels(s, panels, width, y=0):
         d = sum(t['done'] for sec in p['sections'] for t in sec['tiles'])
         n = sum(t['total'] for sec in p['sections'] for t in sec['tiles'])
         s.text(4, y + 24, heading(p['title'], d, n), 19, weight='bold')
-        y += 34
+        y += 32
+        if p.get('legend'):
+            s.legend(4, y + 10, p['legend'])
+            y += 18
         secs = list(p['sections'])
         while secs:
             a = secs.pop(0)
