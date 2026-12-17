@@ -10,10 +10,10 @@ HOOK-DECLARE, a prototype as a keyword plist after the data that names the funct
 :via how its site is found, :install how it is taken over, :selector for a syscall-like hook). This reads those
 forms from the checkout, as the Lisp would see them, never from a list kept here:
 
-  Switch (Horizon) nn and NVN: DEFHOOK (handler "symbol" plist [body]) under src/sys/horizon, nx and ounce, by
+  Switch (Horizon) nn and NVN: DEFHOOK (handler "symbol" plist [body]) under src/os/horizon, nx and ounce, by
     :family; NVN's are those of src/sys/nx/nvn. A DEFHOOK with no body is answered by its handler's body when
     another DEFHOOK gives it, else the program's own code runs.
-  Horizon SVCs: src/sys/horizon/gen/svc.lisp's DEFSVC-DECL table, answered by the kernel's DEFSVC (svc #imm: a
+  Horizon SVCs: src/os/horizon/gen/svc.lisp's DEFSVC-DECL table, answered by the kernel's DEFSVC (svc #imm: a
     syscall-like hook, selected by the instruction's immediate).
   PS1 BIOS: DEFBIOS (table numbers "name" plist body), src/sys/ps1/bios: :via :address, the A0h/B0h/C0h entries
     selecting by t1 (R9).
@@ -21,11 +21,11 @@ forms from the checkout, as the Lisp would see them, never from a list kept here
   Vita: DEFVHLE, DEFVHLE-NID, DEFVHLE-TODO (src/sys/vita/hle), each function's NID and family from the NID table
     (src/sys/vita/gen/nid.lisp DEFVNID, nidmore.lisp DEFVNID-MORE); a NID of the table no form answers is "no HLE".
   PS4 and PS5 (Orbis): DEFHLE, DEFHLE-FP, DEFHLE-TODO, DEFHLE-OBJECT, DEFHLE-NAMED, DEFHLE-ALIAS under
-    src/sys/orbis/hle (shared), src/sys/ps4/hle and src/sys/ps5/hle, by library; a NID is src/sys/orbis/nid.lisp's
+    src/os/orbis/hle (shared), src/sys/ps4/hle and src/sys/ps5/hle, by library; a NID is src/os/orbis/nid.lisp's
     (SHA-1 of the name and its salt, eleven characters).
   Xbox Series X|S: DEFXHLE, DEFXHLE-TODO (src/sys/xsx/hle) over the export table (src/sys/xsx/gen/exports.lisp,
     DEFXDLL): an export no form defines is the dispatch's stub.
-  Windows (win32): DEFWIN32-STDCALL, -CDECL, -THISCALL, -FASTCALL and -STUB (src/sys/win32), by the DLL of the
+  Windows (win32): DEFWIN32-STDCALL, -CDECL, -THISCALL, -FASTCALL and -STUB (src/os/win32), by the DLL of the
     file's DEFWIN32-DLL.
   PS3: DEFHLE and DEFHLE-TODO by PRX module (a NID is SHA-1 of the name and src/sys/ps3/lv2/nid.lisp's suffix), and
     the lv2 syscalls (DEFLV2, DEFLV2-TODO: sc, selected by r11).
@@ -34,7 +34,7 @@ forms from the checkout, as the Lisp would see them, never from a list kept here
 
 A form whose head is a macro of its platform that writes one of those forms (a wrapper: the Orbis HLE's DEFPOSIX,
 DEFPTHREAD, DEFATTR-SET, the Vita's DEFVHLE-ANSWER, the PS5's DEFHLE-AS ...) is expanded as the Lisp expands it, by
-gen-xspe.py's small evaluator; one it cannot expand is counted as not read. Every macro of src/sys that declares a
+gen-xspe.py's small evaluator; one it cannot expand is counted as not read. Every machine or OS macro that declares a
 hook (that reaches HOOK-DECLARE) and that this does not read is listed on the index, so a new kind shows.
 
 A hook's status is what its form says: implemented (a body), stub (a body that is one constant, or returns one:
@@ -43,7 +43,7 @@ HLE (declared or in the table, answered by nothing). OUT/index.html is the view 
 groups, and a page of each group's hooks (NAME-2.html ... over 60 KB); hooks.json has the counts. The pages are
 plain HTML with the manuals' manual.css (copied beside OUT when it is not there), no script, at most 64 KB
 (tools/check-site.py). A system that can't be read is a page that says so and the others are made: the exit
-status is then 3; no src/sys at all is status 1.
+status is then 3; no src/sys or src/os at all is status 1.
 """
 import collections
 import html
@@ -213,7 +213,7 @@ def horizon(root, core, nvn):
         plist, body = split(f[3:])
         raw.append((f, plist, body, s, start, end))
         return []
-    Reader(root, ['sys/horizon', 'sys/nx', 'sys/ounce'], {'defhook': defhook}, core).run()
+    Reader(root, ['horizon', 'nx', 'ounce'], {'defhook': defhook}, core).run()
     bodies = {}
     for f, plist, body, s, start, end in raw:
         st = status_of(body)
@@ -221,7 +221,7 @@ def horizon(root, core, nvn):
             bodies.setdefault(low(f[1]), (st, s.rel, s.line(start)))
     out = []
     for f, plist, body, s, start, end in raw:
-        if s.rel.startswith('sys/nx/nvn/') != nvn:
+        if ('nvn' in xs.index(root).packages[s.rel] or '/nvn/' in s.rel) != nvn:
             continue
         sym = str(f[2])
         own = status_of(body)
@@ -242,11 +242,11 @@ def horizon(root, core, nvn):
 
 
 def horizon_svc(root, core):
-    rel = 'sys/horizon/gen/svc.lisp'
-    if not os.path.exists(os.path.join(root, rel)):
+    rel = xs.index(root).find('horizon', 'defsvc-decl')
+    if not os.path.isfile(os.path.join(root, rel)):
         return [], None
     bodies = {}
-    for f, s, start, end in xs.defs(root, xs.lisp_files(root, 'sys/horizon'), {'defsvc'}):
+    for f, s, start, end in xs.defs(root, xs.lisp_files(root, 'horizon'), {'defsvc'}):
         bodies[low(f[1])] = (status_of(f[2:]) or ('none', ''), s.rel, s.line(start))
     s, out = xs.Src.get(root, rel), []
     for f, start, end in s.forms:
@@ -271,7 +271,7 @@ def ps1_bios(root, core):
         return [Hook(entry, f'<code>{esc(f[3])}</code>', f'{entry} t1=' + ' '.join(f'0x{n:02X}' for n in nums),
                      st[0], st[1], s.rel, s.line(start),
                      'address (t1), ' + low(plist.get(':install', ':thunk')).lstrip(':'))]
-    r = Reader(root, ['sys/ps1'], {'defbios': defbios}, core).run()
+    r = Reader(root, ['ps1'], {'defbios': defbios}, core).run()
     return r.hooks, r
 
 
@@ -282,14 +282,14 @@ def n64(root, core):
         n = len(plist.get(':patterns') or [1])
         return [Hook('libultra', f'<code>{esc(f[1])}</code>', f'{n} pattern{"s" if n > 1 else ""}', st[0], st[1],
                      s.rel, s.line(start), way(plist, ':match', ':any'))]
-    r = Reader(root, ['sys/n64'], {'defultra': defultra}, core).run()
+    r = Reader(root, ['n64'], {'defultra': defultra}, core).run()
     return r.hooks, r
 
 
 def vita(root, core):
     table = {}
-    for rel in ('sys/vita/gen/nid.lisp', 'sys/vita/nidmore.lisp'):
-        if os.path.exists(os.path.join(root, rel)):
+    for rel in xs.index(root).files('vita', 'defvnid', 'defvnid-more'):
+        if os.path.isfile(os.path.join(root, rel)):
             s = xs.Src.get(root, rel)
             for f, start, end in s.forms:
                 if gx.head(f) == 'defvnid' or (gx.head(f) == 'defvnid-more' and f[1] not in table):
@@ -315,7 +315,7 @@ def vita(root, core):
                 add(by_name.get(str(n)), str(n), ('todo', 'todo: logs its first call, returns 0'), s,
                     name_line(s, start, end, n), {})
         return []
-    r = Reader(root, ['sys/vita/hle'], {'defvhle': defvhle, 'defvhle-nid': defvhle_nid, 'defvhle-todo': defvhle_todo},
+    r = Reader(root, ['vita'], {'defvhle': defvhle, 'defvhle-nid': defvhle_nid, 'defvhle-todo': defvhle_todo},
                core).run()
     out = []
     for nid, (name, fam, rel, line) in table.items():
@@ -332,7 +332,10 @@ def vita(root, core):
 
 
 def orbis(root, core, dirs):
-    salt = xs.salt_of(root, 'sys/orbis/nid.lisp', '*nid-salt*')
+    sources = xs.index(root)
+    if not any(sources.owners.get(owner) for owner in dirs):
+        return [], None
+    salt = xs.salt_of(root, sources.find('orbis', '*nid-salt*'), '*nid-salt*')
     alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-'
 
     def nid(name):
@@ -379,14 +382,14 @@ def orbis(root, core, dirs):
                      f'{f[3]} {f[2]}')]
     readers = {'defhle': defhle, 'defhle-fp': defhle_fp, 'defhle-todo': defhle_todo, 'defhle-object': defhle_object,
                'defhle-named': defhle_named, 'defhle-alias': defhle_alias}
-    r = Reader(root, dirs, readers, core, ['sys/orbis/hle', 'sys/ps4/hle', 'sys/ps5/hle']).run()
+    r = Reader(root, dirs, readers, core, ['orbis', 'ps4', 'ps5']).run()
     return r.hooks, r
 
 
 def xsx(root, core):
     exports = {}
-    rel = 'sys/xsx/gen/exports.lisp'
-    if os.path.exists(os.path.join(root, rel)):
+    rel = xs.index(root).find('xsx', 'defxdll')
+    if os.path.isfile(os.path.join(root, rel)):
         s = xs.Src.get(root, rel)
         for f, start, end in s.forms:
             if gx.head(f) == 'defxdll':
@@ -407,7 +410,7 @@ def xsx(root, core):
                 found.setdefault((low(f[1]), str(n)), (str(f[1]), ('todo', 'todo: a stub that says it'), s.rel,
                                                          name_line(s, start, end, n)))
         return []
-    r = Reader(root, ['sys/xsx/hle'], {'defxhle': defxhle, 'defxhle-todo': defxhle_todo}, core).run()
+    r = Reader(root, ['xsx'], {'defxhle': defxhle, 'defxhle-todo': defxhle_todo}, core).run()
     out = []
     for k, (dll, st, rel_, line) in found.items():
         e = exports.pop(k, None)
@@ -421,7 +424,7 @@ def xsx(root, core):
 
 
 def win32(root, core):
-    files = xs.lisp_files(root, 'sys/win32')
+    files = xs.lisp_files(root, 'win32')
     out = []
     conv = {'defwin32-stdcall': 'stdcall', 'defwin32-cdecl': 'cdecl', 'defwin32-thiscall': 'thiscall',
             'defwin32-fastcall': 'fastcall', 'defwin32-stub': 'stub'}
@@ -444,9 +447,9 @@ def win32(root, core):
 
 
 def ps3(root, core):
-    if not os.path.exists(os.path.join(root, 'sys/ps3/lv2/nid.lisp')):
+    if not xs.index(root).find('ps3', '*nid-suffix*'):
         return [], None
-    suffix = xs.salt_of(root, 'sys/ps3/lv2/nid.lisp', '*nid-suffix*')
+    suffix = xs.salt_of(root, xs.index(root).find('ps3', '*nid-suffix*'), '*nid-suffix*')
 
     def defhle(f, s, start, end):
         opts, body = xs.opts_body(f[4:])
@@ -474,7 +477,7 @@ def ps3(root, core):
         return [Hook('lv2 syscalls', f'<code>{esc(e[1])}</code>', f'sc r11={e[0]}', 'todo',
                      'todo: known, no body (DEFLV2-TODO)', s.rel, s.line(start), 'address (r11), thunk')
                 for e in f[1:] if isinstance(e, list)]
-    r = Reader(root, ['sys/ps3'], {'defhle': defhle, 'defhle-todo': defhle_todo, 'deflv2': deflv2,
+    r = Reader(root, ['ps3'], {'defhle': defhle, 'defhle-todo': defhle_todo, 'deflv2': deflv2,
                                    'deflv2-todo': deflv2_todo}, core).run()
     return r.hooks, r
 
@@ -484,13 +487,13 @@ def psp(root, core):
         st = status_of(f[4:]) or ('none', 'no body')
         return [Hook(s.rel.rsplit('/', 1)[-1][:-5], f'<code>{esc(f[2])}</code>', f'0x{f[1]:08X}', st[0], st[1],
                      s.rel, s.line(start), 'import, thunk')]
-    r = Reader(root, ['sys/psp/hle'], {'defphle': defphle}, core).run()
+    r = Reader(root, ['psp'], {'defphle': defphle}, core).run()
     return r.hooks, r
 
 
 def xbox(root, core):
-    rel = 'sys/xbox/kernel/gen/exports.lisp'
-    if not os.path.exists(os.path.join(root, rel)):
+    rel = xs.index(root).find('xbox', '*kernel-exports*')
+    if not os.path.isfile(os.path.join(root, rel)):
         return [], None
     s, exports = xs.Src.get(root, rel), None
     for f, start, end in s.forms:
@@ -500,7 +503,7 @@ def xbox(root, core):
     if exports is None:
         raise ValueError(f'no *kernel-exports* in {rel}')
     bodies = {}
-    for f, s2, start, end in xs.defs(root, xs.lisp_files(root, 'sys/xbox/kernel'), {'defkernel', 'defkdata'}):
+    for f, s2, start, end in xs.defs(root, xs.lisp_files(root, 'xbox'), {'defkernel', 'defkdata'}):
         st = (status_of(f[3:]) or ('none', 'no body')) if gx.head(f) == 'defkernel' else ('body', 'data: its contents')
         bodies[str(f[1])] = (st, s2.rel, s2.line(start))
     out = []
@@ -526,12 +529,12 @@ PARTS = [
     ('ps1-bios', 'PS1: BIOS', 'Entry, number', 'DEFBIOS: the A0h, B0h and C0h functions, t1 their number', ps1_bios),
     ('n64-libultra', 'N64: libultra', 'Found by', 'DEFULTRA: found by its code', n64),
     ('vita', 'Vita', 'NID', 'DEFVHLE and its forms over the NID table, by family', vita),
-    ('orbis', 'PS4 and PS5: shared (Orbis)', 'NID', 'DEFHLE and its forms, src/sys/orbis/hle, by library',
-     lambda r, c: orbis(r, c, ['sys/orbis/hle'])),
-    ('ps4', 'PS4', 'NID', 'DEFHLE and its forms, src/sys/ps4/hle, by library',
-     lambda r, c: orbis(r, c, ['sys/ps4/hle'])),
-    ('ps5', 'PS5', 'NID', 'DEFHLE and its forms, src/sys/ps5/hle, by library',
-     lambda r, c: orbis(r, c, ['sys/ps5/hle'])),
+    ('orbis', 'PS4 and PS5: shared (Orbis)', 'NID', 'DEFHLE and its forms, by library',
+     lambda r, c: orbis(r, c, ['orbis'])),
+    ('ps4', 'PS4', 'NID', 'DEFHLE and its forms, by library',
+     lambda r, c: orbis(r, c, ['ps4'])),
+    ('ps5', 'PS5', 'NID', 'DEFHLE and its forms, by library',
+     lambda r, c: orbis(r, c, ['ps5'])),
     ('ps3', 'PS3', 'NID or syscall', 'DEFHLE by PRX module, DEFLV2: sc, r11 its number', ps3),
     ('psp', 'PSP', 'NID', 'DEFPHLE, by file', psp),
     ('xbox', 'Xbox: kernel', 'Ordinal', 'the kernel\'s exports, DEFKERNEL and DEFKDATA', xbox),
@@ -545,18 +548,13 @@ READ = {'defhook', 'defsvc-decl', 'defsvc', 'defbios', 'defultra', 'defvhle', 'd
 
 
 def declarers(root):
-    """the macros under src/sys that declare a hook: those that reach core's HOOK-DECLARE, through the functions and
+    """the machine and OS macros that declare a hook: those that reach core's HOOK-DECLARE, through the functions and
     macros of their system's folder -> {name: (rel, line)}"""
-    sysdir = os.path.join(root, 'sys')
-    dirs = set()
-    for r, _, names in os.walk(sysdir):
-        for n in names:
-            if n.endswith('.lisp') and 'hook-declare' in open(os.path.join(r, n), encoding='utf-8').read():
-                dirs.add(os.path.relpath(r, root).replace(os.sep, '/').split('/')[1])
+    dirs = xs.index(root).owners
     out = {}
     for d in sorted(dirs):
         defs = {}
-        for rel in xs.lisp_files(root, 'sys/' + d):
+        for rel in dirs[d]:
             s = xs.Src.get(root, rel)
             if 'hook-declare' not in s.text and 'defmacro' not in s.text:
                 continue
@@ -747,10 +745,10 @@ class Site:
 
 
 def build(site, xspe):
-    """SITE's pages of XSPE's hooks -> (the summary, or None when XSPE has no src/sys; the systems not read)"""
+    """SITE's pages of XSPE's hooks -> (the summary, or None when XSPE has no src/sys or src/os; the systems not read)"""
     global gx, gm, xs
     root = os.path.join(xspe, 'src')
-    if not os.path.isdir(os.path.join(root, 'sys')):
+    if not any(os.path.isdir(os.path.join(root, d)) for d in ('sys', 'os')):
         return None, []
     gx = gx or _load('gen_xspe_reader', 'gen-xspe.py')
     gm = gm or _load('gen_manual_parsers', 'gen-manual.py')
@@ -806,7 +804,7 @@ def build(site, xspe):
             '<table class="fields"><tr><th>System</th><th>Hooks</th>' + ''.join(f'<th>{t}</th>' for _, t in STATUS) +
             '<th>%</th><th></th><th>Declared by</th></tr>' + ''.join(rows) + '</table>')
     if left:
-        body += ('<h2>Not read</h2><p>Macros of <code>src/sys/</code> that declare a hook (they reach '
+        body += ('<h2>Not read</h2><p>Machine and OS macros that declare a hook (they reach '
                  '<code>HOOK-DECLARE</code>) and whose forms this does not read yet, unless a wrapper\'s expansion '
                  'reached them:</p><ul>' + ''.join(
                      f'<li><code>{esc(m)}</code> <a class="src" href="{P.src(rel, line)}">{esc(rel)}:{line}</a></li>'
@@ -825,8 +823,8 @@ def main(argv):
         return 2
     xspe = argv[0]
     out = argv[1] if len(argv) > 1 else os.path.join(HERE, '..', '_site', 'manual', 'xspe-hooks')
-    if not os.path.isdir(os.path.join(xspe, 'src', 'sys')):
-        print(f'gen-xspe-hooks: no src/sys in {xspe}', file=sys.stderr)
+    if not any(os.path.isdir(os.path.join(xspe, 'src', d)) for d in ('sys', 'os')):
+        print(f'gen-xspe-hooks: no src/sys or src/os in {xspe}', file=sys.stderr)
         return 1
     try:
         commit = subprocess.run(['git', '-C', xspe, 'rev-parse', 'HEAD'], capture_output=True, text=True,

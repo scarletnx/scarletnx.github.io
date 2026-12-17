@@ -1803,8 +1803,8 @@ def show(v):
 class Model:
     """one ISA: its files' forms, its macros and functions (with src/core's), its tables"""
 
-    def __init__(self, xspe, isa, core):
-        self.isa, self.dir = isa, os.path.join(xspe, 'src', 'isa', isa)
+    def __init__(self, xspe, isa, core, directory):
+        self.isa, self.dir = isa, os.path.join(xspe, 'src', directory)
         self.files = load_order(self.dir)
         self.forms, self.texts = {}, {}
         self.lisp = Lisp()
@@ -2779,7 +2779,7 @@ class Site:
             fh.write(doc)
 
     def src(self, isa, rel, line):
-        return f'{REPO}/blob/{self.commit or "main"}/src/isa/{isa}/{rel}#L{line}'
+        return f'{REPO}/blob/{self.commit or "main"}/src/{self.directories[isa]}/{rel}#L{line}'
 
 
 CODE_LINES = 60  # a definition's Lisp shown up to this many lines; the rest is a link to the source
@@ -2798,7 +2798,7 @@ def anchor(name):
     return re.sub(r'[^A-Za-z0-9_.-]', '_', str(name))
 
 
-def readme_html(isa_dir):
+def readme_html(isa_dir, directory):
     path = os.path.join(isa_dir, 'README.md')
     if not os.path.exists(path):
         return '', ''
@@ -2815,7 +2815,7 @@ def readme_html(isa_dir):
                     walk(item)
     walk(bs)
     first = next((d for k, d in bs if k == 'p'), '')
-    link = lambda u: u if re.match(r'[a-z]+:|#', u) else f'{REPO}/blob/main/src/isa/{os.path.basename(isa_dir)}/{u}'
+    link = lambda u: u if re.match(r'[a-z]+:|#', u) else f'{REPO}/blob/main/src/{directory}/{u}'
     return docs.render(bs, link, ids), re.sub(r'<[^>]+>', '', docs.inline(first, lambda u: u))
 
 
@@ -3022,8 +3022,9 @@ STATS = {}
 
 
 def model(site, xspe, isa, core):
-    m = Model(xspe, isa, core)
-    readme, first = readme_html(m.dir)
+    directory = site.directories[isa]
+    m = Model(xspe, isa, core, directory)
+    readme, first = readme_html(m.dir, directory)
     c = Counts()
     files = []
     for rel in m.files:
@@ -3127,8 +3128,8 @@ def model(site, xspe, isa, core):
                + (f'; {c.rows} entries of generated tables, {c.row_diagrams} with a diagram' if c.rows else '')
                + (f'; {c.facts} with their encoding or fields as a table' if c.facts else '')
                + (f'; {c.none} not read' if c.none else '') + '.')
-    head_body = (f'<h1>{html.escape(isa)}</h1>\n<p>{summary} <a href="{REPO}/tree/{site.commit or "main"}/src/isa/{isa}">'
-                 f'src/isa/{isa}</a></p>\n<h2>Files</h2>\n{table}\n{unread}')
+    head_body = (f'<h1>{html.escape(isa)}</h1>\n<p>{summary} <a href="{REPO}/tree/{site.commit or "main"}/src/{directory}">'
+                 f'src/{directory}</a></p>\n<h2>Files</h2>\n{table}\n{unread}')
     body = f'{head_body}\n<h2>README</h2>\n{readme}' if readme else head_body
     if readme and len(body.encode('utf-8')) > PAGE_MAX:
         # split a long README onto its own page(s) so {isa}/index.html stays under check-site.py's 64 KB limit
@@ -3163,7 +3164,7 @@ def model(site, xspe, isa, core):
                     for j in range(len(chunks))) + '</p>'
             rbody = f'<h1>{html.escape(isa)}: README</h1>\n{nav}\n{ch}\n{nav}'
             site.page(f'{isa}/{prel}', f'{isa}: README', [(f'{isa}/', isa)], rbody)
-        body = f'{head_body}\n<h2>README</h2>\n<p><a href="readme.html">Read src/isa/{html.escape(isa)}/README.md</a></p>'
+        body = f'{head_body}\n<h2>README</h2>\n<p><a href="readme.html">Read src/{html.escape(directory)}/README.md</a></p>'
     site.page(f'{isa}/index.html', isa, [], body)
     STATS[isa] = c
     return c, first
@@ -3190,6 +3191,7 @@ def load_sys():
         return None
     spec = importlib.util.spec_from_file_location('gen_xspe_sys', path)
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -3216,30 +3218,45 @@ def main(argv):
         shutil.copy(os.path.join(os.path.dirname(__file__), 'manual', 'manual.css'), css)
     core = core_forms(xspe)
     rows = []
+    sysgen = load_sys()
+    index = sysgen.index if sysgen else _load('xspe_sources', 'progress/sources.py').index
+    sources = index(os.path.join(xspe, 'src'))
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
-    for isa in sorted(os.listdir(isa_root)):
-        if not os.path.isdir(os.path.join(isa_root, isa)):
-            continue
+    site.directories = sources.isas
+    for isa, directory in sorted(sources.isas.items()):
         try:
             c, first = model(site, xspe, isa, core)
+            models = sorted({name for name, _ in sources.models[isa]})
+            if models:
+                first = 'Models: ' + ', '.join(models) + '. ' + first
             rows.append(f'<tr><td><a href="{isa}/">{html.escape(isa)}</a></td><td>{c.entries}</td>'
                         f'<td>{c.diagrams + c.links}</td><td>{c.rows}</td><td>{c.none}</td>'
                         f'<td>{html.escape(first[:220] + ("..." if len(first) > 220 else ""))}</td></tr>')
         except Exception as e:  # a model this can't read is a page saying so
             FAILED.append(isa)
-            print(f'gen-xspe: src/isa/{isa}: {type(e).__name__}: {e}', file=sys.stderr)
+            print(f'gen-xspe: src/{directory}: {type(e).__name__}: {e}', file=sys.stderr)
             site.page(f'{isa}/index.html', isa, [], f'<h1>{html.escape(isa)}</h1><p>Not made this time: it could not '
                       f'be read (<code>{html.escape(type(e).__name__)}: {html.escape(str(e)[:200])}</code>).</p>')
+            models = sorted({name for name, _ in sources.models[isa]})
+            if models:
+                first = 'Models: ' + ', '.join(models) + '. ' + first
             rows.append(f'<tr><td><a href="{isa}/">{html.escape(isa)}</a></td><td></td><td></td><td></td><td></td>'
                         f'<td>not made this time</td></tr>')
+    # Hardware models can belong to a device rather than its shader ISA.
+    device_rows = []
+    for family, models in sorted(sources.models.items()):
+        for name, rel in models:
+            if sources.packages[rel][:1] == ['dev']:
+                url = f'{REPO}/blob/{commit or "main"}/src/{rel}'
+                device_rows.append(f'<li>{family} / <a href="{html.escape(url)}">{name}</a></li>')
+    devices = '<h2>Device models</h2><ul>' + ''.join(device_rows) + '</ul>' if device_rows else ''
     sys_html = ''
-    sysgen = load_sys()
     if sysgen is not None:
         srows, sfailed = sysgen.build(site, xspe)
         FAILED.extend(f'sys/{x}' for x in sfailed)
         if srows:
             sys_html = ('<h2 id="sys">System interfaces</h2>\n<p>The machines\' interfaces to their software, from '
-                        '<code>src/sys/</code>: services and their commands, system calls, the libraries\' functions by '
+                        'machine and OS packages: services and their commands, system calls, the libraries\' functions by '
                         'NID, hooks. <a href="sys/">All of them</a>; each system\'s hooks by status: '
                         '<a href="../xspe-hooks/">xspe hooks</a>.</p>\n'
                         '<table class="fields"><tr><th>Interface</th><th>Entries</th><th>What</th></tr>' + ''.join(
@@ -3247,7 +3264,7 @@ def main(argv):
                             f'<td>{html.escape(w)}</td></tr>' for href, t, n, w in srows) + '</table>')
     body = (f'<h1>{TITLE}</h1>\n<p><a href="{REPO}">xspe</a> is a kit for emulators: each machine is a behaviour '
             f'description in Common Lisp, lowered to C99 at build time. Every instruction set is described once, '
-            f'from its specification, in its own folder of <code>src/isa/</code>; these are those models, each '
+            f'from its specification, in its own package; these are those models, each '
             f'definition with its encoding and its Lisp. How far each is, and each machine: the '
             f'<a href="../xspe-progress/">progress map</a>; what each system\'s HLE hooks: the '
             f'<a href="../xspe-hooks/">hooks</a>.</p>\n'
@@ -3256,7 +3273,7 @@ def main(argv):
             f'the rows of the generated tables (gen/). Not read: shown with their Lisp alone, each model\'s page says '
             f'why.</p>\n'
             f'<table class="fields"><tr><th>Model</th><th>Definitions</th><th>Encodings</th><th>Table entries</th>'
-            f'<th>Not read</th><th>What</th></tr>{"".join(rows)}</table>\n{sys_html}')
+            f'<th>Not read</th><th>What</th></tr>{"".join(rows)}</table>\n{devices}{sys_html}')
     site.page('index.html', TITLE, [], body)
     if os.environ.get('GEN_XSPE_STATS'):
         with open(os.environ['GEN_XSPE_STATS'], 'w', encoding='utf-8') as fh:

@@ -13,7 +13,7 @@ import tempfile
 import render
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TOOL_FILES = ('sexp.py', 'scan.py', 'custom.py', 'devices.py', 'hosts.py',
+TOOL_FILES = ('sources.py', 'sexp.py', 'scan.py', 'custom.py', 'devices.py', 'hosts.py',
               'machines.py', 'mame.py', 'rules.py', 'progress.py', 'history.py')
 
 

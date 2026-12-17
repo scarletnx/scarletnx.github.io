@@ -9,8 +9,8 @@ Everything is read live from the xspe tree."""
 import os
 import re
 
-_DEFINE_ISEL_HOST = re.compile(r'\(define-isel-host\s+([^\s()]+)')
-_DEFINE_HOST_TILES = re.compile(r'\(define-host-tiles\s+([^\s()]+)')
+import sexp
+
 _REC_PAIR = re.compile(r'^([a-z0-9]+?)(x86|a64|i386|ppc|rv64)(?:m)?\.lisp$')
 _REC_CORE_PREFIX = {'emit', 'gen', 'space', 'vec'}
 _OS_PLATFORMS = ('unix', 'win32', 'android', 'dos')
@@ -20,24 +20,34 @@ _RESOLUTE_SKIP = {'common'}
 def _isel_hosts(tree, isa_dirs):
     """discover CPU and shader/GPU isel host tile layers in src/isel/"""
     isel_dir = os.path.join(tree.root, 'src', 'isel')
-    if not os.path.isdir(isel_dir):
-        return {'cpu': [], 'gpu': [], 'grv': []}
-
-    files = sorted(f for f in os.listdir(isel_dir) if f.endswith('.lisp'))
+    files = sorted(f for f in os.listdir(isel_dir) if f.endswith('.lisp')) if os.path.isdir(isel_dir) else []
     file_set = set(files)
-    cpuhost_isas = sorted(d for d in isa_dirs if tree.exists('src/isa/%s/cpuhost.cmake' % d))
+    cpuhost_isas = sorted(d for d in isa_dirs if tree.exists('src/%s/cpuhost.cmake' % isa_dirs[d]))
 
-    defined_tags = {}  # filename -> [tags]
-    for fn in files:
-        txt = tree.text('src/isel/' + fn)
-        tags = _DEFINE_ISEL_HOST.findall(txt) + _DEFINE_HOST_TILES.findall(txt)
-        if tags:
-            defined_tags[fn] = [t.strip(':"').lower() for t in tags]
+    # Scalar layers predate DEFINE-ISEL-HOST. Keep those as fallbacks,
+    # but use the registered target for split and relocated tile sets.
+    defined_tags, paths = {}, {}
+    heads = {'define-isel-host', 'define-host-tiles'}
+    for rel in sorted(set.union(*(tree.sources.heads[h] for h in heads))):
+        for form in sexp.walk(tree.forms('src/' + rel)):
+            if len(form) < 2 or type(form[0]) is not str or form[0] not in heads or type(form[1]) is not str:
+                continue
+            tag = form[1].lstrip(':')
+            target = tag.split('-')[0]
+            if tag in ('spu-vec', 'vmx'):
+                target = 'ppc'
+            defined_tags.setdefault(target, set()).add(tag)
+            paths.setdefault(target, set()).add(rel)
+
+    def size(target):
+        sources = paths.get(target, {'isel/' + target + '.lisp'})
+        return sum(os.path.getsize(os.path.join(tree.root, 'src', r)) for r in sources)
 
     # CPU host tile layers: official cpuhost.cmake ISAs + i386 + any other CPU ISA with src/isel/<isa>.lisp
     gpu_stems = {'adreno', 'cuda', 'dxbc', 'dxil', 'i915', 'ir3', 'pica', 'rdna', 'sm89', 'spv', 'usse'}
+    gpu_stems.update(t for t in defined_tags if tree.sources.roles.get(t) == 'gpu')
     isel_core_stems = {'tile', 'front', 'glue', 'guest', 'fuse', 'holes', 'egraph', 'hostisa', 'package'}
-    cpu_names = list(cpuhost_isas)
+    cpu_names = list(set(cpuhost_isas) | (defined_tags.keys() - gpu_stems))
     if 'i386.lisp' in file_set and 'i386' not in cpu_names:
         cpu_names.append('i386')
     for fn in files:
@@ -48,15 +58,9 @@ def _isel_hosts(tree, isa_dirs):
     cpu_hosts = []
     for name in sorted(cpu_names):
         fn = name + '.lisp'
-        has_file = fn in file_set
+        has_file = fn in file_set or name in defined_tags
         has_vec = (name + 'vec.lisp') in file_set or (name == 'ppc' and 'cellvec.lisp' in file_set)
-        has_lanes = (name + 'lanes.lisp') in file_set
-        tags = list(defined_tags.get(fn, []))
-        if name == 'ppc' and 'cellvec.lisp' in defined_tags:
-            tags += defined_tags['cellvec.lisp']
-        if has_lanes and (name + 'lanes.lisp') in defined_tags:
-            tags += defined_tags[name + 'lanes.lisp']
-        size = os.path.getsize(os.path.join(isel_dir, fn)) if has_file else 0
+        tags = defined_tags.get(name, set())
         cpu_hosts.append({
             'id': name,
             'cpuhost': name in cpuhost_isas or name == 'i386',
@@ -64,20 +68,20 @@ def _isel_hosts(tree, isa_dirs):
             'sat_host': bool(tags),
             'vec': has_vec,
             'tags': sorted(set(tags)),
-            'bytes': size,
+            'bytes': size(name) if has_file else 0,
         })
 
     # GPU/shader host tile layers in src/isel/
     gpu_hosts = []
     for stem in sorted(gpu_stems):
         fn = stem + '.lisp'
-        if fn in file_set:
-            tags = defined_tags.get(fn, [])
+        if fn in file_set or stem in defined_tags:
+            tags = sorted(defined_tags.get(stem, ()))
             gpu_hosts.append({
                 'id': stem,
                 'sat_host': bool(tags),
                 'tags': sorted(set(tags)),
-                'bytes': os.path.getsize(os.path.join(isel_dir, fn)),
+                'bytes': size(stem),
             })
 
     # GRV (RVSDG) lowering backends: grv<target>.lisp (excluding core grv.lisp/grvexp/grvpass/grvrules/grvrun)
@@ -232,7 +236,7 @@ def _gpu_presenters(tree):
 
 def measure(tree):
     """measure all 4 host layers from an xspe checkout"""
-    isa_dirs = tree.dirs('src/isa')
+    isa_dirs = tree.sources.isas
     isel = _isel_hosts(tree, isa_dirs)
     cpuhost_names = [h['id'] for h in isel['cpu'] if h['cpuhost']]
     rec = _rec_hosts(tree, cpuhost_names)
@@ -244,7 +248,15 @@ def measure(tree):
     pres_active = sum(1 for g in present if g['tier'] in ('full', 'presenter'))
     os_active = sum(1 for o in resolute['os'] if o['done'])
 
+    # DEFHOST declares an ABI function, not an instruction selector.
+    bindings = {}
+    for rel in sorted(tree.sources.heads['defhost']):
+        package = '.'.join(tree.sources.packages[rel])
+        for form in sexp.walk(tree.forms('src/' + rel)):
+            if package and len(form) > 1 and form[0] == 'defhost' and type(form[1]) is str:
+                bindings.setdefault(package, set()).add(form[1])
     return {
+        'bindings': {k: len(v) for k, v in bindings.items()},
         'isel': isel,
         'rec': rec,
         'resolute': resolute,

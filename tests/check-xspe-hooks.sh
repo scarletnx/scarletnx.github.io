@@ -97,6 +97,21 @@ grep -q '<h2>No HLE</h2><p>cdecl.</p>' "$w" && grep -q '<li><code>DemoClose</cod
 python3 -c 'import json, sys; d = json.load(open(sys.argv[1]))["systems"]; assert d["orbis"]["todo"] == 2, d' \
     "$out/hooks.json" || fail "hooks.json's counts"
 python3 tools/check-site.py "$tmp/site" > "$tmp/check" || { cat "$tmp/check"; fail "check-site.py fails the pages"; }
+# The salt and handlers moved independently. Machine-specific extensions
+# still register in the shared package, including grouped, typed TODOs.
+mkdir -p "$s/../os/common" "$s/ps5/new"
+for file in "$s/orbis/nid.lisp" "$s/orbis/hle/kernel.lisp"; do
+    { echo '(in-package :os.orbis)'; cat "$file"; } > "$s/../os/common/${file##*/}"
+    rm "$file"
+done
+echo 'set(XSPE_MACHINE_OS orbis)' > "$s/ps5/machine.cmake"
+cat > "$s/ps5/new/entries.lisp" <<'EOF'
+(in-package :os.orbis)
+(defhle-todo "libTest" "First" :ret :i32 :args ((x :addr)) "Second" :ret :i32 :args ())
+EOF
+python3 tools/gen-xspe-hooks.py "$tmp/xspe" "$tmp/moved" || fail "moved declarations"
+python3 -c 'import json, sys; d = json.load(open(sys.argv[1]))["systems"]; assert d["orbis"]["hooks"] == 6 and d["ps5"]["todo"] == 2, d' \
+    "$tmp/moved/hooks.json" || fail "machine and OS ownership"
 python3 tools/gen-xspe-hooks.py "$tmp/empty" "$tmp/site2/manual/xspe-hooks" > "$tmp/log2" 2>&1
 [ $? = 1 ] || { cat "$tmp/log2"; fail "no src/sys isn't status 1"; }
 echo "check-xspe-hooks: ok"
