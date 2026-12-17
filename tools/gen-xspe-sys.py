@@ -4,29 +4,29 @@
 
     build(site, xspe) -> (rows, failed)
 
-SITE is gen-xspe's Site, XSPE a checkout of xspe. Every part is made from src/sys/ when its sources are there, under
+SITE is gen-xspe's Site, XSPE a checkout of xspe. Parts use the machine and OS packages when its sources are there, under
 OUT/sys/ (OUT/sys/index.html lists them); ROWS are (href under OUT, title, entries, what) for the models' index, and
 FAILED the parts that could not be read: each is a page that says so, the others are still made.
 
-  Horizon IPC (sys/horizon/ipc/): the interface table tools/swipcgen writes, src/sys/horizon/ipc/gen/ifaces.lisp
+  Horizon IPC (sys/horizon/ipc/): the interface table tools/swipcgen writes, src/os/horizon/ipc/gen/ifaces.lisp
     (DEFIPC-INTERFACE: each command's id, the counts and raw sizes the request sends, each argument's place), a page
-    for each .swipc file of src/sys/horizon/service/ (its comments and decorators, read by gen-manual.py's
+    for each .swipc file of src/os/horizon/service/ (its comments and decorators, read by gen-manual.py's
     parse_swipc: the files are ScarletNX's, unchanged) and one for each namespace of the interfaces that come from
-    ScarletNX's own files; each command's body is the DEFSERVICE clause of src/sys/horizon/service/*.lisp, else the
+    ScarletNX's own files; each command's body is the DEFSERVICE clause of src/os/horizon/service/*.lisp, else the
     answer dispatch.lisp gives (iface.lisp).
   3DS IPC (sys/ctr/ipc/): src/sys/ctr/service/*.swipc word by word, as gen-manual.py's ctr_wire lays them out (the
     same headers as gen/ifaces.lisp's :normal and :translate counts), the bodies (DEFCTR-SERVICE), and the commands
     written by hand (DEFCTR-COMMAND: the response's header from its counts).
-  Horizon SVCs (sys/horizon/svc.html): src/sys/horizon/gen/svc.lisp (DEFSVC-DECL, tools/svcgen's registers in both
+  Horizon SVCs (sys/horizon/svc.html): src/os/horizon/gen/svc.lisp (DEFSVC-DECL, tools/svcgen's registers in both
     ABIs; xspe keeps no hos.svc, so gen-manual's parse_svcs has nothing to read) and the kernel's DEFSVC bodies.
-  nn hooks (sys/horizon/nn/) and NVN (sys/nx/nvn/): src/sys/horizon/nn/gen/hooks.lisp and src/sys/nx/nvn/hooks.lisp
+  nn hooks (sys/horizon/nn/) and NVN (sys/nx/nvn/): src/os/horizon/nn/gen/hooks.lisp and src/sys/nx/nvn/hooks.lisp
     (DEFHOOK-DECL, DEFHOOK-STRUCT; xspe keeps tools/hookgen's output, not the .hook files, so parse_hookspec does
     not apply), by family, each C++ symbol demangled by gen-manual.py's demangler, with its DEFHOOK body. A family
     whose symbols are NVN's C functions (nvn...) is NVN's.
   NIDs: the PS3's PRX functions and lv2 syscalls (DEFHLE, DEFHLE-TODO, DEFLV2, DEFLV2-TODO under src/sys/ps3; a NID
     is SHA-1 of the name and src/sys/ps3/lv2/nid.lisp's suffix, as COMPUTE-NID), the Vita's (src/sys/vita/gen/nid.lisp
-    and nidmore.lisp's DEFVNID table, src/sys/vita/hle's DEFVHLE forms), the PS4's shared Orbis HLE (src/sys/orbis/hle
-    and src/sys/ps4/hle DEFHLE, their NIDs as src/sys/orbis/nid.lisp computes them), the PS5's own (DEFPS5HLE), the
+    and nidmore.lisp's DEFVNID table, src/sys/vita/hle's DEFVHLE forms), the PS4's shared Orbis HLE (src/os/orbis/hle
+    and src/sys/ps4/hle DEFHLE, their NIDs as src/os/orbis/nid.lisp computes them), the PS5's own (DEFHLE or legacy DEFPS5HLE), the
     PSP's (DEFPHLE) and the Xbox kernel's exports by ordinal (src/sys/xbox/kernel/gen/exports.lisp, DEFKERNEL,
     DEFKDATA). A function's status is what its definition says: a body; a body that is one value (it answers that);
     known with no body (the -TODO forms); in a table with no definition. A body that is one constant (a number, nil, t,
@@ -56,6 +56,9 @@ def _load(name, file):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+index = _load('xspe_sources', 'progress/sources.py').index
 
 
 def esc(x):
@@ -108,16 +111,8 @@ class Src:
 
 
 def lisp_files(root, *dirs):
-    out = []
-    for d in dirs:
-        base = os.path.join(root, d)
-        if not os.path.isdir(base):
-            continue
-        for r, _, names in sorted(os.walk(base)):
-            for n in sorted(names):
-                if n.endswith('.lisp'):
-                    out.append(os.path.relpath(os.path.join(r, n), root).replace(os.sep, '/'))
-    return out
+    sources = index(root)
+    return sorted({rel for d in dirs for rel in sources.files(d)})
 
 
 SKIP = {'defmacro', 'quasiquote', 'quote', 'function', 'defun'}
@@ -210,19 +205,40 @@ def page_name(text):
 
 # ---- Horizon IPC ------------------------------------------------------------------------------------------
 
-H_IPC = 'sys/horizon/ipc/gen/ifaces.lisp'
+
+
+
+def command_pages(p, files):
+    """Modern IPC definitions carry the interface, ID, signature and body together."""
+    modules = {}
+    for f, src, start, _ in defs(p.root, files, {'defipc-command'}):
+        interface, cid, name = f[1:4]
+        i = 4
+        while i + 1 < len(f) and isinstance(f[i], gx.Sym) and str(f[i]).startswith(':'):
+            i += 2
+        status = body_status(f[i:]) if i < len(f) else (
+            ('stub', 'stub') if ':stub' in kw(f[:i], 4) else ('none', 'no body'))
+        cells = [esc(cid), esc(name), p.link(src.rel, src.line(start))]
+        modules.setdefault(str(interface), []).append((cid, cells, status))
+    if modules:
+        n = nid_pages(p, modules, '<p>IPC commands by interface (DEFIPC-COMMAND).</p>', ['ID', 'Command', 'Source'])
+        return n, f'{len(modules)} IPC interfaces'
 
 
 def horizon_ipc(p):
     root = p.root
-    if not os.path.exists(os.path.join(root, H_IPC)):
+    commands = index(root).files('horizon', 'defipc-command')
+    if commands:
+        return command_pages(p, commands)
+    H_IPC = index(root).find('horizon', 'defipc-interface')
+    if not H_IPC:
         return None
     ifaces = []
     for f, start, end in Src.get(root, H_IPC).forms:
         if gx.head(f) == 'defipc-interface':
             ifaces.append((str(f[1]), kw(f, 2), Src.get(root, H_IPC).line(start)))
     # the schemas: comments and decorators, and which file each interface is from
-    sdir = 'sys/horizon/service'
+    sdir = os.path.normpath(os.path.join(os.path.dirname(H_IPC), '../../service'))
     schema_of, cmd_info = {}, {}
     for n in sorted(os.listdir(os.path.join(root, sdir))) if os.path.isdir(os.path.join(root, sdir)) else []:
         if n.endswith('.swipc'):
@@ -232,7 +248,7 @@ def horizon_ipc(p):
                 for c in i['cmds']:
                     cmd_info[(i['name'], c['id'])] = c
     bodies, aliases, fallbacks = {}, {}, {}
-    files = lisp_files(root, 'sys/horizon')
+    files = lisp_files(root, 'horizon')
     for f, s, start, end in defs(root, files, {'defservice', 'defipc-alias', 'defipc-fallback'}):
         h = gx.head(f)
         if h == 'defservice':
@@ -345,9 +361,9 @@ def horizon_ipc(p):
     h, r, t = table(['Page', 'Interfaces', 'Commands', 'With a body', 'Schema'], rows)
     p.write('index', 'Horizon IPC',
             f'<h1>Horizon IPC</h1><p>The Switch\'s services: {len(ifaces)} interfaces of {H_IPC} '
-            f'(made by tools/swipcgen from ScarletNX\'s .swipc files and xspe\'s copies of them, src/sys/horizon/'
+            f'(made by tools/swipcgen from ScarletNX\'s .swipc files and xspe\'s copies of them, src/os/horizon/'
             f'service/), {total} commands. A command with no body is answered by '
-            f'src/sys/horizon/ipc/dispatch.lisp.</p>' + h + ''.join(r) + t, [])
+            f'src/os/horizon/ipc/dispatch.lisp.</p>' + h + ''.join(r) + t, [])
     return total, f'{len(ifaces)} interfaces of the Switch\'s services'
 
 
@@ -365,7 +381,7 @@ def ctr_ipc(p):
             for i in fs:
                 i['schema'] = n
                 schema[i['name']] = i
-    lisp = lisp_files(root, 'sys/ctr')
+    lisp = lisp_files(root, 'ctr')
     gen_names, own, bodies, proto, hand = {}, {}, {}, {}, {}
     for f, s, start, end in defs(root, lisp, {'defctr-interface', 'defctr-service', 'defctr-command',
                                               'defctr-raw-command', 'ctr-alias'}):
@@ -493,17 +509,18 @@ def ctr_ipc(p):
 
 # ---- Horizon SVCs -----------------------------------------------------------------------------------------
 
-H_SVC = 'sys/horizon/gen/svc.lisp'
+
 
 
 def horizon_svc(p):
     root = p.root
-    if not os.path.exists(os.path.join(root, H_SVC)):
+    H_SVC = index(root).find('horizon', 'defsvc-decl')
+    if not H_SVC:
         return None
     s = Src.get(root, H_SVC)
     decls = [(f, s.line(start)) for f, start, end in s.forms if gx.head(f) == 'defsvc-decl']
     bodies = {}
-    for f, src, start, end in defs(root, lisp_files(root, 'sys/horizon'), {'defsvc'}):
+    for f, src, start, end in defs(root, lisp_files(root, 'horizon'), {'defsvc'}):
         bodies[str(f[1]).lower()] = (src.rel, src.line(start))
 
     def regs(x, r):
@@ -517,7 +534,7 @@ def horizon_svc(p):
         status = (f'body {p.link(*b)}' if b else 'stub (hos.svc)' if 'stub' in flags else 'no body')
         args = '<br>'.join(
             f'<code>{esc(a[0])}</code> {esc(a[1])} {str(a[2]).lstrip(":")}: {regs(a[3], "X")} / {regs(a[4], "R")}'
-            for a in k.get(':args', []))
+            for a in (k.get(':args') or []))
         rows.append([f'0x{f[1]:02X}', f'{esc(f[3])} {p.link(H_SVC, line, "decl")}',
                      f'{esc(k.get(":ret", ""))}: {regs(k.get(":ret64"), "X")} / {regs(k.get(":ret32"), "R")}',
                      args, esc(' '.join(flags)), status])
@@ -526,7 +543,7 @@ def horizon_svc(p):
     nb = sum(1 for f, _ in decls if str(f[2]).lower() in bodies)
     p.write('index', 'Horizon SVCs',
             f'<h1>Horizon SVCs</h1><p>{len(decls)} SVCs of {H_SVC} (tools/svcgen from ScarletNX\'s hos.svc, the '
-            f'declarations Eden\'s), {nb} with a body in the kernel (DEFSVC, src/sys/horizon/kernel). Registers are '
+            f'declarations Eden\'s), {nb} with a body in the kernel (DEFSVC, src/os/horizon/kernel). Registers are '
             'X<i>n</i> in the 64-bit ABI and R<i>n</i> in the 32-bit one; an <code>out</code> argument goes out in '
             'its registers after the result, an <code>out-address</code> one is an address the SVC writes through.'
             '</p>', r, (h, t))
@@ -537,7 +554,8 @@ def horizon_svc(p):
 
 def hooks_read(p):
     root = p.root
-    files = [f for f in ('sys/horizon/nn/gen/hooks.lisp', 'sys/nx/nvn/hooks.lisp') if os.path.exists(os.path.join(root, f))]
+    files = [f for owner in ('horizon', 'nx', 'ounce')
+             for f in index(root).files(owner, 'defhook-decl', 'defhook-struct', 'defhook')]
     if not files:
         return None
     decls, structs = [], {}
@@ -549,8 +567,16 @@ def hooks_read(p):
             elif gx.head(f) == 'defhook-struct':
                 structs.setdefault(str(f[2]).lower(), []).append((f, s.rel, s.line(start)))
     bodies = {}
-    for f, s, start, end in defs(root, lisp_files(root, 'sys/horizon', 'sys/nx'), {'defhook'}):
-        bodies[str(f[1]).lower()] = (s.rel, s.line(start))
+    legacy = bool(decls)
+    for f, s, start, end in defs(root, files, {'defhook'}):
+        i = 3
+        while i + 1 < len(f) and isinstance(f[i], gx.Sym) and str(f[i]).startswith(':'):
+            i += 2
+        if legacy or i < len(f):
+            bodies[str(f[1]).lower()] = (s.rel, s.line(start))
+        if not legacy and isinstance(f[2], gx.Str):
+            decl = [f[0], f[2], gx.Sym(':handler'), f[1], gx.Sym(':key'), gx.Sym(':any')] + f[3:i]
+            decls.append((decl, s.rel, s.line(start)))
     return decls, structs, bodies
 
 
@@ -561,13 +587,16 @@ def hooks_part(p, nvn):
     decls, structs, bodies = got
     fams = {}
     for f, rel, line in decls:
+        package = index(p.root).packages[rel]
+        is_nvn = 'nvn' in package if package else str(f[1]).startswith('nvn')
+        if is_nvn != nvn:
+            continue
         k = kw(f, 2)
         fams.setdefault(str(k.get(':family', '?')).lower(), []).append((f, k, rel, line))
-    mine = {n: v for n, v in fams.items() if all(str(f[1]).startswith('nvn') for f, *_ in v) == nvn}
-    if not mine:
+    if not fams:
         return None
     rows, total = [], 0
-    for fam, items in sorted(mine.items()):
+    for fam, items in sorted(fams.items()):
         blocks, nb = [], 0
         for f, k, rel, line in items:
             sym = str(f[1])
@@ -577,7 +606,7 @@ def hooks_part(p, nvn):
             nb += bool(b)
             ver = ('all versions' if str(k.get(':key')).lower() == ':any' else
                    f'{str(k.get(":key")).lstrip(":")} 0x{k.get(":lo", 0):06X} to 0x{k.get(":hi", 0):06X}')
-            args = ', '.join(f'{esc(a[0])} {esc(str(a[1]).lstrip(":"))}' for a in k.get(':args', []))
+            args = ', '.join(f'{esc(a[0])} {esc(str(a[1]).lstrip(":"))}' for a in (k.get(':args') or []))
             lay = ''.join(
                 f'<br>layout {esc(l[0])} {l[1]}: ' + ', '.join(
                     f'{esc(x[0])} {esc(str(x[1]).lstrip(":"))} +0x{x[2]:X}' for sf, *_ in structs.get(str(l[0]).lower(), [])
@@ -595,13 +624,12 @@ def hooks_part(p, nvn):
              '<th>Versions</th></tr>')
         p.write(page_name(fam), f'{p.title}: {fam}',
                 f'<h1>{esc(p.title)}: {esc(fam)}</h1><p>{len(items)} hooks, {nb} with a body (DEFHOOK). '
-                'Arguments are read as AAPCS64 passes them (src/sys/horizon/nn/hook.lisp).</p>', blocks, (h, '</table>'))
+                'Arguments are read as AAPCS64 passes them (src/os/horizon/nn/hook.lisp).</p>', blocks, (h, '</table>'))
         rows.append([f'<a href="{page_name(fam)}.html">{esc(fam)}</a>', len(items), nb])
     h, r, t = table(['Family', 'Hooks', 'With a body'], rows)
     what = ('NVN\'s functions that xspe hooks: the families of nvn.hook' if nvn else
             'The nn SDK functions that xspe hooks')
-    p.write('index', p.title, f'<h1>{esc(p.title)}</h1><p>{what}, from tools/hookgen\'s table '
-            '(src/sys/horizon/nn/gen/hooks.lisp, src/sys/nx/nvn/hooks.lisp), each with the handler that answers it. '
+    p.write('index', p.title, f'<h1>{esc(p.title)}</h1><p>{what}, from the hook declarations. '
             f'{total} hooks; a C++ symbol is shown demangled.</p>' + h + ''.join(r) + t, [])
     return total, ('NVN\'s hooked functions by family' if nvn else 'the nn SDK\'s hooked functions by family')
 
@@ -625,7 +653,7 @@ def nid_pages(p, modules, intro, cols, extra=None):
         total += len(items)
         rows.append([f'<a href="{name}.html">{esc(mod)}</a>', len(items)] + [counts.get(s, 0) for s in STATUS])
     h, r, t = table(['Module', 'Functions'] + list(STATUS.values()), rows)
-    p.write('index', p.title, f'<h1>{esc(p.title)}</h1>{intro}' + (extra or '') + h + ''.join(r) + t, [])
+    p.write('index', p.title, f'<h1>{esc(p.title)}</h1>{intro}' + (extra or ''), r, (h, t))
     return total
 
 
@@ -651,11 +679,11 @@ def opts_body(body):
 
 def ps3_nids(p):
     root = p.root
-    if not os.path.exists(os.path.join(root, 'sys/ps3/lv2/nid.lisp')):
+    if not index(root).find('ps3', '*nid-suffix*'):
         return None
-    suffix = salt_of(root, 'sys/ps3/lv2/nid.lisp', '*nid-suffix*')
+    suffix = salt_of(root, index(root).find('ps3', '*nid-suffix*'), '*nid-suffix*')
     mods, sys_rows = {}, {}
-    for f, s, start, end in defs(root, lisp_files(root, 'sys/ps3'), {'defhle', 'defhle-todo', 'deflv2', 'deflv2-todo'}):
+    for f, s, start, end in defs(root, lisp_files(root, 'ps3'), {'defhle', 'defhle-todo', 'deflv2', 'deflv2-todo'}):
         h = gx.head(f)
         if h == 'defhle':
             opts, body = opts_body(f[4:])
@@ -693,11 +721,11 @@ def ps3_nids(p):
 
 def vita_nids(p):
     root = p.root
-    if not os.path.exists(os.path.join(root, 'sys/vita/gen/nid.lisp')):
+    if not index(root).find('vita', 'defvnid'):
         return None
     table_ = {}
-    for rel in ('sys/vita/gen/nid.lisp', 'sys/vita/nidmore.lisp'):
-        if not os.path.exists(os.path.join(root, rel)):
+    for rel in index(root).files('vita', 'defvnid', 'defvnid-more'):
+        if not os.path.isfile(os.path.join(root, rel)):
             continue
         s = Src.get(root, rel)
         for f, start, end in s.forms:
@@ -708,7 +736,7 @@ def vita_nids(p):
                 table_[f[1]] = (str(f[2]), str(f[3]), None, s.rel, s.line(start))
     by_name = {v[0]: k for k, v in table_.items()}
     hle = {}
-    for f, s, start, end in defs(root, lisp_files(root, 'sys/vita/hle'),
+    for f, s, start, end in defs(root, lisp_files(root, 'vita'),
                                  {'defvhle', 'defvhle-nid', 'defvhle-todo', 'defvhle-answer', 'defvhle-mp4-unnamed'}):
         h = gx.head(f)
         if h == 'defvhle':
@@ -755,59 +783,30 @@ def vita_nids(p):
     return n, 'NIDs by family, signatures in AAPCS32'
 
 
-def orbis_nids(p):
-    root = p.root
-    if not os.path.exists(os.path.join(root, 'sys/orbis/nid.lisp')):
+def orbis_nids(p, platforms=('orbis', 'ps4')):
+    """Use the same macro expansion, prototype parsing and status as the hook pages."""
+    if not index(p.root).find('orbis', '*nid-salt*'):
         return None
-    salt = salt_of(root, 'sys/orbis/nid.lisp', '*nid-salt*')
-    alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-'
-
-    def nid(name):
-        v = sha_le(name, salt, 8)
-        return ''.join(alpha[(v >> (58 - 6 * i)) & 63] for i in range(10)) + alpha[4 * (v & 15)]
-    heads = {'defhle', 'defhle-fp', 'defhle-todo', 'defposix', 'defpthread', 'defpthread-ok', 'defattr-set',
-             'defattr-get'}
-    found = {}
-
-    def add(lib, name, st, rel, line):  # REGISTER-HLE: a NID defined again keeps its first library and name
-        k = nid(name)
-        found[k] = (found[k][:2] if k in found else (lib, name)) + (st, rel, line)
-    for f, s, start, end in defs(root, lisp_files(root, 'sys/orbis/hle', 'sys/ps4/hle'), heads):
-        h = gx.head(f)
-        ln = lambda n: s.line_of(start, end, f'"{n}"')
-        if h == 'defhle':
-            add(str(f[1]), str(f[2]), body_status(f[4:]), s.rel, ln(f[2]))
-        elif h == 'defhle-fp':
-            add(str(f[1]), str(f[2]), body_status(f[5:]), s.rel, ln(f[2]))
-        elif h == 'defhle-todo':
-            for n in f[2:]:
-                add(str(f[1]), str(n), ('todo', 'todo: logs, returns 0'), s.rel, ln(n))
-        elif h == 'defposix':  # a libkernel DEFHLE of each name, its body's result through posix-ret
-            for n in f[1]:
-                add('libkernel', str(n), ('body', 'implemented'), s.rel, ln(n))
-        elif h in ('defpthread', 'defattr-set', 'defattr-get'):  # libkernel's sce and POSIX names of one body
-            names = f[1] if h == 'defpthread' else f[1:3]
-            for n in names:
-                if isinstance(n, gx.Str):
-                    add('libkernel', str(n), ('body', 'implemented'), s.rel, ln(n))
-        elif h == 'defpthread-ok':  # (defhle "libkernel" n () 0)
-            for n in f[1:]:
-                add('libkernel', str(n), ('stub', 'answers 0'), s.rel, ln(n))
+    reader = _load('gen_xspe_hooks', 'gen-xspe-hooks.py')
+    reader.gx, reader.gm, reader.xs = gx, gm, sys.modules[__name__]
+    hooks, _ = reader.orbis(p.root, gx.core_forms(p.xspe), platforms)
     mods = {}
-    for k, (lib, name, st, rel, line) in found.items():
-        mods.setdefault(lib, []).append((name, [f'<code>{k}</code>', f'<code>{esc(name)}</code>', p.link(rel, line)],
-                                         (st[0], st[1])))
-    n = nid_pages(p, mods, '<p>The HLE of the PS4\'s system libraries (src/sys/orbis/hle, shared, and src/sys/ps4/hle), '
-                  'by library. A NID is SHA-1 of the name and src/sys/orbis/nid.lisp\'s salt, its first 8 bytes '
-                  'little-endian in eleven characters (COMPUTE-ORBIS-NID, NID-STRING). Arguments are the System V '
-                  'x86-64 ABI\'s (RDI, RSI, RDX, RCX, R8, R9).</p>', ['NID', 'Name', 'Source'])
-    return n, 'NIDs by library (the shared Orbis HLE and the PS4\'s)'
+    for h in reader.once(hooks):
+        mods.setdefault(h.group, []).append((h.name, [h.key, h.name, p.link(h.rel, h.line)], (h.status, h.note)))
+    if not mods:
+        return None
+    label = 'Shared Orbis and PS4 functions' if 'orbis' in platforms else 'PS5-specific functions'
+    n = nid_pages(p, mods, f'<p>{label} by library.</p>', ['NID', 'Name', 'Source'])
+    return n, label
 
 
 def ps5_nids(p):
     root = p.root
-    rel = 'sys/ps5/hle/nid.lisp'
-    if not os.path.exists(os.path.join(root, rel)):
+    current = orbis_nids(p, ('ps5',))
+    if current:
+        return current
+    rel = index(root).find('ps5', 'defps5hle')
+    if not os.path.isfile(os.path.join(root, rel)):
         return None
     mods = {}
     for f, s, start, end in defs(root, [rel], {'defps5hle'}):
@@ -815,13 +814,13 @@ def ps5_nids(p):
                                                             p.link(s.rel, s.line(start))],
                                                ('todo', 'declared: says it is not implemented, returns ENOSYS')))
     n = nid_pages(p, mods, '<p>The PS5\'s own HLE functions (DEFPS5HLE, src/sys/ps5/hle/nid.lisp): declarations so '
-                  'far, each NID checked against the one src/sys/orbis/nid.lisp computes.</p>', ['NID', 'Name', 'Source'])
+                  'far, each NID checked against the one src/os/orbis/nid.lisp computes.</p>', ['NID', 'Name', 'Source'])
     return n, 'the PS5\'s own NIDs'
 
 
 def psp_nids(p):
     root = p.root
-    files = lisp_files(root, 'sys/psp/hle')
+    files = lisp_files(root, 'psp')
     if not files:
         return None
     mods = {}
@@ -841,8 +840,8 @@ def psp_nids(p):
 
 def xbox_kernel(p):
     root = p.root
-    rel = 'sys/xbox/kernel/gen/exports.lisp'
-    if not os.path.exists(os.path.join(root, rel)):
+    rel = index(root).find('xbox', '*kernel-exports*')
+    if not os.path.isfile(os.path.join(root, rel)):
         return None
     exports = None
     for f, _, _ in Src.get(root, rel).forms:
@@ -852,7 +851,7 @@ def xbox_kernel(p):
     if exports is None:
         raise ValueError(f'no *kernel-exports* in {rel}')
     bodies = {}
-    for f, s, start, end in defs(root, lisp_files(root, 'sys/xbox/kernel'), {'defkernel', 'defkdata'}):
+    for f, s, start, end in defs(root, lisp_files(root, 'xbox'), {'defkernel', 'defkdata'}):
         st = body_status(f[3:]) if gx.head(f) == 'defkernel' else ('body', 'data: its contents')
         bodies[str(f[1])] = (st, s.rel, s.line(start))
     items = []
@@ -883,7 +882,7 @@ PARTS = [
 ]
 
 NOT_COVERED = [
-    ('src/sys/horizon/service/hidlay.lisp', 'DEFHIDLAY: the hid shared memory\'s layout, not a command interface'),
+    ('src/os/horizon/service/hidlay.lisp', 'DEFHIDLAY: the hid shared memory\'s layout, not a command interface'),
     ('src/sys/ps2', 'DEFSRV and DEFITHR are the IOP\'s SIF RPC and thread tables (arrays), not an interface; the '
                     'EE and IOP calls are written as functions, with no declaration form to read'),
     ('src/sys/ps1, wii, gc, n64 and the others', 'no top-level forms that declare HLE functions, SVCs or service '
@@ -896,7 +895,7 @@ def build(site, xspe):
     gx = sys.modules.get(type(site).__module__)
     if not (gx and hasattr(gx, 'read_forms')):
         gx = _load('gen_xspe_reader', 'gen-xspe.py')
-    if not os.path.isdir(os.path.join(xspe, 'src', 'sys')):
+    if not any(os.path.isdir(os.path.join(xspe, 'src', d)) for d in ('sys', 'os')):
         return [], []
     gm = gm or _load('gen_manual_parsers', 'gen-manual.py')
     Src.cache = {}
@@ -921,7 +920,7 @@ def build(site, xspe):
             rows.append((f'sys/{key}/', title, got[0], got[1]))
     if rows:
         body = (f'<h1>{SECTION}</h1><p>xspe\'s machines\' system interfaces: their services\' commands, SVCs, '
-                'hooked functions and NIDs, from the declarations under <code>src/sys/</code>, each with the Lisp '
+                'hooked functions and NIDs, from the declarations in the machine and OS packages, each with the Lisp '
                 'that answers it.</p><table class="fields"><tr><th>Interface</th><th>Entries</th><th>What</th></tr>'
                 + ''.join(f'<tr><td><a href="{h[4:]}">{esc(t)}</a></td><td>{"" if n is None else n}</td>'
                           f'<td>{esc(w)}</td></tr>' for h, t, n, w in rows) + '</table>'

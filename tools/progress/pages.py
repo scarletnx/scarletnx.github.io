@@ -306,6 +306,7 @@ def hosts_page(data, stamp, have_png=True):
         '<h2>Instruction selection host tiles (<code>src/isel/</code>)</h2>\n'
         '<table border="1" cellpadding="2">\n<tr><th>CPU host<th>cpuhost.cmake<th>tiles<th>vec<th>define-isel-host</tr>\n%s\n</table>\n'
         '<p><b>GPU/shader isel:</b> %s.<br><b>GRV lowerers:</b> %s.</p>\n'
+        '<p>DEFHOST functions by package: %s.</p>\n'
         '<h2>Host OS platforms (<code>tools/ctil/resolute/</code>)</h2>\n'
         '<table border="1" cellpadding="2">\n<tr><th>OS<th>resolute<th>hostisa</tr>\n%s\n</table>\n'
         '<p><b>Runtime adapters:</b> %s.</p>\n'
@@ -314,6 +315,7 @@ def hosts_page(data, stamp, have_png=True):
         % (nav(), esc(stamp),
            picture('hosts', have_png, 'Host targets map: native recompilers, CPU isel, host OS and GPU presenters', 1000),
            '\n'.join(rec_rows), '\n'.join(isel_rows), gpu_isel, grv_list,
+           ', '.join('%s (%d)' % (esc(k), v) for k, v in sorted(h['bindings'].items())) or 'none',
            '\n'.join(os_rows), adapters, '\n'.join(pres_rows))
     )
     return page('xspe progress: host targets', body)

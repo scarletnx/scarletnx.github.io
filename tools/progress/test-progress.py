@@ -370,11 +370,11 @@ class Rules:
                   dict(key='loader', label='loader', defines=['machine-boot']),
                   dict(key='os', label='OS', cmake=['XSPE_MACHINE_HLE_AREAS'])]
     FUNCTIONS = {'base': [dict(name='calls', source='src/sys/base/gen/t.lisp',
-                               table=dict(def_='defdecl', files=['base/gen/t.lisp'], arg=2),
-                               impl=[dict(def_='defimpl', files=['**/*.lisp'], arg=1)]),
+                               table=dict(def_='defdecl', owners=['base'], arg=2),
+                               impl=[dict(def_='defimpl', owners=['base'], arg=1)]),
                           dict(name='ipc', source='src/sys/base/gen/i.lisp',
-                               table=dict(kind='commands', def_='defiface', files=['base/gen/i.lisp']),
-                               impl=[dict(kind='service', def_='defservice', files=['**/*.lisp'])])]}
+                               table=dict(kind='commands', def_='defiface', owners=['base']),
+                               impl=[dict(kind='service', def_='defservice', owners=['base'])])]}
 
 
 root = tree({
@@ -407,13 +407,13 @@ check('orbis nid', machines.orbis_nid('sceKernelUsleep'), '1jfXLRVzisc')
 class Rules2:
     COMPONENTS = {}
     FUNCTIONS = {'lib': [
-        dict(name='NIDs', table=dict(kind='library', def_='deflib', files=['lib/gen/*.lisp']),
-             impl=[dict(kind='strings', nid=True, args=2, def_='defhle', files=['lib/*.lisp']),
-                   dict(kind='strings', nid=True, args=1, def_='defpair', files=['lib/*.lisp'])]),
-        dict(name='funcs', table=dict(kind='module', def_='defmod', files=['lib/gen/*.lisp']),
-             impl=[dict(kind='strings', args='rest', def_='defok', files=['lib/*.lisp'])]),
-        dict(name='calls', table=dict(kind='numbered', def_='defcalls', files=['lib/gen/*.lisp'], fixed='calls'),
-             impl=[dict(kind='strings', args=2, def_='defcall', files=['lib/*.lisp'])])]}
+        dict(name='NIDs', table=dict(kind='library', def_='deflib', owners=['lib']),
+             impl=[dict(kind='strings', nid=True, args=2, def_='defhle', owners=['lib']),
+                   dict(kind='strings', nid=True, args=1, def_='defpair', owners=['lib'])]),
+        dict(name='funcs', table=dict(kind='module', def_='defmod', owners=['lib']),
+             impl=[dict(kind='strings', args='rest', def_='defok', owners=['lib'])]),
+        dict(name='calls', table=dict(kind='numbered', def_='defcalls', owners=['lib'], fixed='calls'),
+             impl=[dict(kind='strings', args=2, def_='defcall', owners=['lib'])])]}
 
 
 root = tree({
@@ -606,6 +606,26 @@ check('deferred webkit filter', (progress_mod.is_deferred_hle_group('libSceNKWeb
                                  progress_mod.is_deferred_hle_group('libSceJsc'),
                                  progress_mod.is_deferred_hle_group('libSceWebBrowserDialog')),
       (True, True, False))
+
+moved = tree({
+    'src/other/core/ops.lisp': '(in-package :isa.demo)\n(definsn demo add "0" 1) (definsn demo sub "1" 0)\n',
+    'src/other/core/meta.lisp': '(in-package :isa.demo)\n(defmodel test :isa demo :role :gpu)\n',
+    'src/other/backend.lisp': '(in-package :isel)\n(define-isel-host :demo-scalar)\n(defhost sample () u32 1)',
+    'src/os/common/table.lisp': '(in-package :os.orbis)\n(deforbis-library "Test" ("AAAAAAAAAAA" nil) ("BBBBBBBBBBB" nil))',
+    'src/sys/ps5/machine.cmake': 'set(XSPE_MACHINE_OS orbis)',
+    'src/sys/ps5/new.lisp': '(in-package :os.orbis)\n(defhle-todo "Test" "#AAAAAAAAAAA" :ret :i32 :args () "#BBBBBBBBBBB" :ret :i32 :args ())',
+    'src/other/service.lisp': '(in-package :os.horizon.service)\n(defipc-command "I" 1 "Call" (work))',
+})
+mt = scan.Tree(moved)
+demo = scan.measure_isas(mt, rules.ISAS)['demo']
+check('moved instructions', (demo['kind'], demo['forms']), ('gpu', ['add', 'sub']))
+mh = hosts_mod.measure(mt)
+check('moved selector', mh['isel']['gpu'][0]['tags'], ['demo-scalar'])
+check('host ABI', mh['bindings'], {'isel': 1})
+mf = machines.measure_machines(mt, rules, {})[2]
+check('grouped machine stubs', mf['orbis'][0]['states'], ['stub', 'stub'])
+check('moved commands', mf['horizon'][0]['states'], ['impl'])
+shutil.rmtree(moved)
 
 # ---- 3-state OS HLE (Horizon defipc-command, defhook, 3DS defctr-command: impl vs stub vs unimpl)
 h_ipc_root = tree({

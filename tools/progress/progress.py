@@ -106,6 +106,8 @@ def measure(root):
     kinds = {n: v['kind'] for n, v in isas.items()}
     ms, shared, funcs = machines.measure_machines(tree, rules, kinds)
     os_layers = machines.discover_os_layers(tree, ms)
+    for layer, info in os_layers.items():
+        shared.setdefault(layer, {'shared_by': info['used_by']})
     out_m = {}
     for n, v in ms.items():
         short = n.split('/')[0]
@@ -121,8 +123,8 @@ def measure(root):
             'rec_hosts': v['rec_hosts'],
             'os_layers': v['os_layers'],
             'areas': v['areas'],
-            'shared_areas': sorted(a.split('/')[1] for a in v['areas']
-                                   if a.startswith('sys/') and a.split('/')[1] in shared),
+            'shared_areas': sorted({a.split('/')[1] for a in v['areas']
+                                    if a.startswith(('sys/', 'os/')) and a.split('/')[1] in shared}),
         }
 
     out_f = {}

@@ -252,9 +252,15 @@ def _plist(items):
     return out
 
 
-def _forms(tree, files, heads):
+def _sources(tree, owners, heads):
+    for owner in sorted(owners):
+        for rel in tree.sources.files(owner, *heads):
+            yield 'src/' + rel
+
+
+def _forms(tree, owners, heads):
     heads = {heads} if isinstance(heads, str) else set(heads)
-    for p in tree.files('src/sys', files):
+    for p in _sources(tree, owners, heads):
         for f in sexp.walk(tree.forms(p)):
             if f and isinstance(f[0], str) and f[0] in heads:
                 yield f
@@ -283,7 +289,7 @@ def table_entries(tree, spec):
     out = []
     if kind == 'def':
         arg = spec.get('arg', 1)
-        for f in _forms(tree, spec['files'], spec.get('def_', spec.get('def'))):
+        for f in _forms(tree, spec['owners'], spec.get('def_', spec.get('def'))):
             if len(f) <= arg:
                 continue
             key = f[arg]
@@ -296,7 +302,7 @@ def table_entries(tree, spec):
                 link = symbol(v) if v is not None and not isinstance(v, Str) else v
             out.append((key, {link}, _group(spec, f, key)))
     elif kind == 'commands':
-        for f in _forms(tree, spec['files'], spec.get('def_', spec.get('def'))):
+        for f in _forms(tree, spec['owners'], spec.get('def_', spec.get('def'))):
             iface = f[1] if len(f) > 1 and isinstance(f[1], Str) else None
             cmds = _plist(f[2:]).get(':commands')
             if not iface or not isinstance(cmds, list):
@@ -308,7 +314,7 @@ def table_entries(tree, spec):
                 out.append(('%s %s' % (iface, label if isinstance(label, Str) else sym),
                             {(str(iface), sym), (str(iface), cid)}, str(iface)))
     elif kind == 'quoted':
-        for f in _forms(tree, spec['files'], ('defparameter', 'defvar')):
+        for f in _forms(tree, spec['owners'], ('defparameter', 'defvar')):
             if len(f) > 2 and symbol(f[1]) == spec['var'] and isinstance(f[2], list) and f[2][:1] == ['quote']:
                 for item in f[2][1]:
                     if isinstance(item, list) and len(item) > spec.get('item', 1):
@@ -316,7 +322,7 @@ def table_entries(tree, spec):
                         key = str(key) if isinstance(key, Str) else symbol(key)
                         out.append((key, {key}, _group(spec, item, key)))
     elif kind == 'library':
-        for f in _forms(tree, spec['files'], spec.get('def_', spec.get('def'))):
+        for f in _forms(tree, spec['owners'], spec.get('def_', spec.get('def'))):
             if len(f) < 2 or not isinstance(f[1], Str):
                 continue
             for e in f[2:]:
@@ -324,14 +330,14 @@ def table_entries(tree, spec):
                     name = e[1] if len(e) > 1 and isinstance(e[1], Str) else None
                     out.append(('%s %s' % (f[1], name or e[0]), {str(e[0])}, str(f[1])))
     elif kind == 'module':
-        for f in _forms(tree, spec['files'], spec.get('def_', spec.get('def'))):
+        for f in _forms(tree, spec['owners'], spec.get('def_', spec.get('def'))):
             if len(f) < 2 or not isinstance(f[1], Str):
                 continue
             for e in f[2:]:
                 if isinstance(e, Str):
                     out.append(('%s %s' % (f[1], e), {str(e)}, str(f[1])))
     elif kind == 'numbered':
-        for f in _forms(tree, spec['files'], spec.get('def_', spec.get('def'))):
+        for f in _forms(tree, spec['owners'], spec.get('def_', spec.get('def'))):
             for e in f[1:]:
                 if isinstance(e, list) and len(e) > 1 and isinstance(e[1], Str):
                     out.append((str(e[1]), {str(e[1])}, spec.get('fixed', '')))
@@ -347,7 +353,7 @@ def implemented(tree, spec):
     """the links the implementations of one table give"""
     kind = spec.get('kind', 'def')
     out = set()
-    for f in _forms(tree, spec['files'], spec.get('def_', spec.get('def'))):
+    for f in _forms(tree, spec['owners'], spec.get('def_', spec.get('def'))):
         if kind == 'def':
             arg = spec.get('arg', 1)
             if len(f) > arg:
@@ -360,7 +366,7 @@ def implemented(tree, spec):
                         out.add((str(f[2]), symbol(c[0])))
         elif kind == 'strings':
             if spec.get('args') == 'rest':
-                items = f[spec.get('from', 1):]
+                items = f[spec.get('start', 1):]
             else:
                 idx = spec.get('args', 1)
                 items = [f[i] for i in ([idx] if isinstance(idx, int) else idx) if len(f) > i]
@@ -400,7 +406,7 @@ def _self_table_entries(tree, spec):
     heads = {heads} if isinstance(heads, str) else set(heads)
     seen, out = set(), []
 
-    for f in _forms(tree, spec['files'], heads):
+    for f in _forms(tree, spec['owners'], heads):
         if kind == 'ipc-cmd':
             # (defipc-command "Interface" id "Name" :key val ... body...)
             # (defctr-command "Interface" id "Name" :key val ... body...)
@@ -472,7 +478,11 @@ def measure_functions(tree, tables):
     """[{'name', 'source', 'cells': [(key, done)], 'states': [state], 'groups': [group]}] for one system's tables"""
     out = []
     for t in tables:
-        if t.get('source') and not tree.exists(t['source']):
+        table = t['table']
+        head = table.get('def_', table.get('def', table.get('var')))
+        paths = _sources(tree, table['owners'], [head] if isinstance(head, str) else head)
+        source = next(paths, None)
+        if not source:
             continue
         tkind = t['table'].get('kind', 'def')
         if tkind in ('ipc-cmd', 'hook-cmd'):
@@ -481,13 +491,15 @@ def measure_functions(tree, tables):
                 continue
             out.append({
                 'name': t['name'],
-                'source': t.get('source', ''),
+                'source': source,
                 'cells': [(k, st == 'impl') for k, st, _ in rows],
                 'states': [st for _, st, _ in rows],
                 'groups': [g or t['name'] for _, _, g in rows],
             })
             continue
         entries = table_entries(tree, t['table'])
+        if not entries:
+            continue
         impl = set()
         for spec in t.get('impl', ()):
             impl |= implemented(tree, spec)
@@ -506,7 +518,7 @@ def measure_functions(tree, tables):
             else:
                 cells.append((k, False))
                 states.append('unimpl')
-        out.append({'name': t['name'], 'source': t.get('source', ''),
+        out.append({'name': t['name'], 'source': source,
                     'cells': cells, 'states': states,
                     'groups': [g or t['name'] for _, _, g in entries]})
     return out
@@ -550,7 +562,7 @@ def measure_machines(tree, rules, isa_kinds):
 
     functions = {}
     for system, tables in rules.FUNCTIONS.items():
-        if tree.exists('src/sys/' + system) or tree.exists('src/os/' + system):
+        if system in tree.sources.owners:
             m = measure_functions(tree, tables)
             if m:
                 functions[system] = m

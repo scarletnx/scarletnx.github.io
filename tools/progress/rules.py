@@ -374,8 +374,8 @@ ISAS = {
                 note='no outside table: the total is the hand-written description itself (from envytools), every form with its semantics'),
     # Turing MME2: Mesa's ALU operations (gen/enc.lisp, DEFMME2ENUM alu-op); done when insn.lisp's bundle names it (MME2-ALU's body per operation)
     'mme2': dict(kind='gpu',
-                 forms=[{'def': 'defmme2enum', 'files': ['gen/enc.lisp'], 'args': {1: ['alu-op']}, 'arg': 2, 'rest': True, 'first': True}],
-                 sem=[{'mention': True, 'files': ['insn.lisp'], 'skip': ['defmme2enum']}],
+                 forms=[{'def': 'defmme2enum', 'args': {1: ['alu-op']}, 'arg': 2, 'rest': True, 'first': True}],
+                 sem=[{'mention': True, 'skip': ['defmme2enum']}],
                  note="the bundle's ALU operations only (its one encoding is a single form); an operation counts when insn.lisp names it"),
     # Matsushita MN10300 / AM33: binutils' encodings (DEFMNENC, gen/opcodes.lisp); DEFMN-FAMILY and branch/parallel macros by :op (custom mn10300)
     'mn10300': dict(kind='cpu', custom='mn10300',
@@ -641,89 +641,89 @@ COMPONENTS = [
     dict(key='os', label='OS / HLE', cmake=['XSPE_MACHINE_HLE_AREAS', 'XSPE_MACHINE_SERVICE_AREAS']),
 ]
 
-# The known OS functions: per system (a directory of src/sys), the committed tables that list them (the
+# The known OS functions: per OS or machine, the committed tables that list them (the
 # universe, never the implementations) and the definitions that implement an entry. A table pick:
 #   kind def       (DEF ... KEY ...): KEY the argument ARG; link: the plist key whose value an
 #                  implementation names (the hooks' :handler), else the key itself
 #   kind commands  (DEF "Interface" ... :commands ((id symbol "Name" ...) ...)): one entry per command
 #   kind quoted    (defparameter VAR '((... KEY ...) ...)): KEY the element ITEM of each
 # An implementation pick: kind def (the name argument ARG), service ((defservice prefix "Interface"
-# (command ...) ...)), iface-cmd ((DEF "Interface" command-or-id ...)). Files are globs under src/sys.
+# (command ...) ...)), iface-cmd ((DEF "Interface" command-or-id ...)). Owners select OS packages or machines.
 # A system with no committed table has no entry: machines.html lists them (xspe's docs/todo.md, "Progress map", says why).
-_ORBIS_HLE = ['orbis/hle/*.lisp', 'ps4/hle/*.lisp', 'ps5/hle/*.lisp']
+_ORBIS_HLE = ['orbis', 'ps4', 'ps5']
 
 FUNCTIONS = {
     'horizon': [
         # Horizon's SVCs (tools/svcgen from ScarletNX's hos.svc); DEFSVC answers one
-        dict(name='SVCs', source='src/sys/horizon/gen/svc.lisp',
-             table=dict(def_='defsvc-decl', files=['horizon/gen/svc.lisp'], arg=2, fixed='SVCs'),
-             impl=[dict(def_='defsvc', files=['horizon/**/*.lisp'], arg=1)]),
-        # Modern Horizon IPC commands (DEFIPC-COMMAND in src/sys/horizon/service/**/*.lisp: impl vs stub vs unimpl)
-        dict(name='IPC commands', source='src/sys/horizon/ipc/iface.lisp',
-             table=dict(kind='ipc-cmd', def_='defipc-command', files=['horizon/service/**/*.lisp', 'horizon/ipc/**/*.lisp']),
+        dict(name='SVCs',
+             table=dict(def_='defsvc-decl', owners=['horizon'], arg=2, fixed='SVCs'),
+             impl=[dict(def_='defsvc', owners=['horizon'], arg=1)]),
+        # Modern Horizon IPC commands (DEFIPC-COMMAND in the Horizon service package: impl vs stub vs unimpl)
+        dict(name='IPC commands',
+             table=dict(kind='ipc-cmd', def_='defipc-command', owners=['horizon']),
              impl=[]),
         # Legacy Horizon generated IPC table (kept for older commits in history.py)
-        dict(name='IPC commands', source='src/sys/horizon/ipc/gen/ifaces.lisp',
-             table=dict(kind='commands', def_='defipc-interface', files=['horizon/ipc/gen/ifaces.lisp']),
-             impl=[dict(kind='service', def_='defservice', files=['horizon/**/*.lisp'])]),
+        dict(name='IPC commands',
+             table=dict(kind='commands', def_='defipc-interface', owners=['horizon']),
+             impl=[dict(kind='service', def_='defservice', owners=['horizon'])]),
         # Modern Horizon / NX / Ounce SDK hooks (DEFHOOK in horizon/nn, nx, ounce: impl vs stub)
-        dict(name='SDK hooks', source='src/sys/horizon/nn/hook.lisp',
+        dict(name='SDK hooks',
              table=dict(kind='hook-cmd', def_='defhook',
-                        files=['horizon/nn/**/*.lisp', 'nx/**/*.lisp', 'ounce/**/*.lisp']),
+                        owners=['horizon', 'nx', 'ounce']),
              impl=[]),
         # Legacy Horizon nn hooks table (kept for older commits in history.py)
-        dict(name='nn hooks', source='src/sys/horizon/nn/gen/hooks.lisp',
-             table=dict(def_='defhook-decl', files=['horizon/nn/gen/hooks.lisp'], arg=1, link=':handler',
+        dict(name='nn hooks',
+             table=dict(def_='defhook-decl', owners=['horizon'], arg=1, link=':handler',
                         group=':family'),
-             impl=[dict(def_='defhook', files=['horizon/**/*.lisp', 'nx/**/*.lisp', 'ounce/**/*.lisp'], arg=1)]),
+             impl=[dict(def_='defhook', owners=['horizon', 'nx', 'ounce'], arg=1)]),
     ],
     'vita': [
         # the Vita's functions by NID (tools/vnidgen from ScarletNX's Vita .hook files); DEFVHLE by name answers one
-        dict(name='NIDs', source='src/sys/vita/gen/nid.lisp',
-             table=dict(def_='defvnid', files=['vita/gen/nid.lisp'], arg=2, group=3),
-             impl=[dict(def_='defvhle', files=['vita/**/*.lisp'], arg=1),
-                   dict(def_='defvhle-nid', files=['vita/**/*.lisp'], arg=2)]),
+        dict(name='NIDs',
+             table=dict(def_='defvnid', owners=['vita'], arg=2, group=3),
+             impl=[dict(def_='defvhle', owners=['vita'], arg=1),
+                   dict(def_='defvhle-nid', owners=['vita'], arg=2)]),
     ],
     'xbox': [
         # the kernel's exports by ordinal (tools/xkgen from nxdk's xboxkrnl.exe.def); DEFKERNEL or DEFKDATA answers one
-        dict(name='kernel exports', source='src/sys/xbox/kernel/gen/exports.lisp',
-             table=dict(kind='quoted', var='*kernel-exports*', item=1, files=['xbox/kernel/gen/exports.lisp'],
+        dict(name='kernel exports',
+             table=dict(kind='quoted', var='*kernel-exports*', item=1, owners=['xbox'],
                         group='prefix'),
-             impl=[dict(def_=['defkernel', 'defkdata'], files=['xbox/**/*.lisp'], arg=1)]),
+             impl=[dict(def_=['defkernel', 'defkdata'], owners=['xbox'], arg=1)]),
     ],
     'ctr': [
         # Modern 3DS IPC commands (DEFCTR-COMMAND / DEFCTR-RAW-COMMAND in src/sys/ctr/service/**/*.lisp)
-        dict(name='IPC commands', source='src/sys/ctr/ipc/iface.lisp',
+        dict(name='IPC commands',
              table=dict(kind='ipc-cmd', def_=['defctr-command', 'defctr-raw-command'],
-                        files=['ctr/service/**/*.lisp', 'ctr/ipc/**/*.lisp']),
+                        owners=['ctr']),
              impl=[]),
         # Legacy 3DS generated IPC table (kept for older commits in history.py)
-        dict(name='IPC commands', source='src/sys/ctr/ipc/gen/ifaces.lisp',
-             table=dict(kind='commands', def_='defctr-interface', files=['ctr/ipc/gen/ifaces.lisp']),
-             impl=[dict(kind='iface-cmd', def_=['defctr-service', 'defctr-command'], files=['ctr/**/*.lisp'])]),
+        dict(name='IPC commands',
+             table=dict(kind='commands', def_='defctr-interface', owners=['ctr']),
+             impl=[dict(kind='iface-cmd', def_=['defctr-service', 'defctr-command'], owners=['ctr'])]),
     ],
     'orbis': [
         # the PS4's and PS5's library functions by NID (tools/onidgen from AnyPS5's and KytyPS5's tables);
         # DEFHLE-TODO counts explicitly as stub/unverified (not silently hidden).
-        dict(name='NIDs', source='src/sys/orbis/gen/nids.lisp',
-             table=dict(kind='library', def_='deforbis-library', files=['orbis/gen/nids.lisp']),
-             impl=[dict(kind='strings', nid=True, args=2, files=_ORBIS_HLE,
+        dict(name='NIDs',
+             table=dict(kind='library', def_='deforbis-library', owners=['orbis']),
+             impl=[dict(kind='strings', nid=True, args=2, owners=_ORBIS_HLE,
                         def_=['defhle', 'defhle-fp', 'defhle-object', 'define-cdlg-init']),
-                   dict(kind='strings', nid=True, args=1, files=_ORBIS_HLE,
+                   dict(kind='strings', nid=True, args=1, owners=_ORBIS_HLE,
                         def_=['defpthread', 'defposix', 'define-pad-call', 'define-user-setting', 'define-json-refer']),
-                   dict(kind='strings', nid=True, args=[1, 2], files=_ORBIS_HLE, def_=['defattr-set', 'defattr-get']),
-                   dict(kind='strings', nid=True, args='rest', files=_ORBIS_HLE, def_=['defpthread-ok'])],
-             stub_impl=[dict(kind='strings', nid=True, args=2, files=_ORBIS_HLE, def_=['defhle-todo', 'defhle-stub'])]),
+                   dict(kind='strings', nid=True, args=[1, 2], owners=_ORBIS_HLE, def_=['defattr-set', 'defattr-get']),
+                   dict(kind='strings', nid=True, args='rest', owners=_ORBIS_HLE, def_=['defpthread-ok'])],
+             stub_impl=[dict(kind='strings', nid=True, args='rest', start=2, owners=_ORBIS_HLE, def_=['defhle-todo', 'defhle-stub'])]),
     ],
     'ps3': [
         # the PRX modules' functions (tools/p3fngen from RPCS3's module tables); a DEFHLE of the name answers one
-        dict(name='PRX functions', source='src/sys/ps3/gen/funcs.lisp',
-             table=dict(kind='module', def_='defps3-module', files=['ps3/gen/funcs.lisp']),
-             impl=[dict(kind='strings', args=2, def_='defhle', files=['ps3/**/*.lisp'])],
-             stub_impl=[dict(kind='strings', args=2, def_=['defhle-todo', 'defhle-stub'], files=['ps3/**/*.lisp'])]),
+        dict(name='PRX functions',
+             table=dict(kind='module', def_='defps3-module', owners=['ps3']),
+             impl=[dict(kind='strings', args=2, def_='defhle', owners=['ps3'])],
+             stub_impl=[dict(kind='strings', args=2, def_=['defhle-todo', 'defhle-stub'], owners=['ps3'])]),
         # LV2's system calls by number (the same); a DEFLV2 of the name answers one
-        dict(name='LV2 syscalls', source='src/sys/ps3/gen/funcs.lisp',
-             table=dict(kind='numbered', def_='defps3-syscalls', files=['ps3/gen/funcs.lisp'], fixed='LV2 syscalls'),
-             impl=[dict(kind='strings', args=2, def_='deflv2', files=['ps3/**/*.lisp'])]),
+        dict(name='LV2 syscalls',
+             table=dict(kind='numbered', def_='defps3-syscalls', owners=['ps3'], fixed='LV2 syscalls'),
+             impl=[dict(kind='strings', args=2, def_='deflv2', owners=['ps3'])]),
     ],
 }

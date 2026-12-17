@@ -7,6 +7,7 @@ import fnmatch
 import os
 import re
 
+import sources
 import sexp
 from sexp import Str, symbol
 
@@ -16,6 +17,7 @@ class Tree:
 
     def __init__(self, root):
         self.root = root
+        self.sources = sources.Sources(os.path.join(root, 'src'))
         self._files = {}
 
     def files(self, base, include=('**/*.lisp',), exclude=()):
@@ -301,7 +303,7 @@ def _isa_groups(tree, base, rule, forms, groups):
 
 def measure_isa(tree, name, rule):
     """one ISA: {'forms': [...], 'done': set, 'groups': {form: group}}; forms in table order"""
-    base = 'src/isa/' + name
+    base = 'src/' + tree.sources.isas.get(name, 'isa/' + name)
     if rule.get('custom'):
         import custom
         forms, done = getattr(custom, rule['custom'])(tree, base, rule)
@@ -362,10 +364,15 @@ _NUM_TOK_RE = re.compile(r'^(?:#x[0-9a-f]+|#o[0-7]+|#b[01]+|\d+)$')
 
 def auto_kind(tree, name):
     """infer an ISA's kind (cpu, gpu, dsp, vm, api) from its README title and package/state header"""
-    base = 'src/isa/' + name
+    base = 'src/' + tree.sources.isas.get(name, 'isa/' + name)
+    role = tree.sources.roles.get(name)
+    if role in ('cpu', 'gpu', 'dsp', 'vm', 'api'):
+        return role
     readme_first = (tree.text(base + '/README.md').splitlines()[:2])
     pkg_first = (tree.text(base + '/package.lisp').splitlines()[:3])
     text = (' '.join(readme_first + pkg_first) + ' ' + name).lower()
+    for _, path in tree.sources.models.get(name, ()):
+        text += ' ' + tree.text('src/' + path).lower()
     if any(w in text for w in ('tensor processing', 'systolic', 'digital signal', ' dsp ', 'dsp\n', 'dsp,')) or name == 'tpu':
         return 'dsp'
     if any(w in text for w in ('shader isa', 'gpu', 'graphics processor', 'rasterizer', '2d engine', '3d engine')):
@@ -382,7 +389,7 @@ def auto_measure_isa(tree, name):
     1) DEF*ENC encoding tables paired with DEF* semantics or compile-time executors;
     2) self-defining DEF* instruction macros (with -refused/-todo/:unread/:absent grey);
     3) direct opcode dispatch (case/ecase/cond in exec.lisp/sem.lisp, or documented sem defuns)."""
-    base = 'src/isa/' + name
+    base = 'src/' + tree.sources.isas.get(name, 'isa/' + name)
     files = tree.files(base, tree.loaded(base))
     head_forms = {}
     for p in files:
@@ -427,13 +434,15 @@ def auto_measure_isa(tree, name):
 
     # Strategy B: self-defining DEF* instruction macros (and refused/todo companion macros)
     insn_heads = [h for h, lst in sorted(head_forms.items())
-                  if len(lst) >= 3 or (_REFUSED_HEAD_RE.search(h) and len(lst) >= 1)]
+                  if h == 'definsn' or len(lst) >= 3 or (_REFUSED_HEAD_RE.search(h) and len(lst) >= 1)]
     if insn_heads:
         forms, done, groups = [], set(), {}
         for h in insn_heads:
             is_ref = bool(_REFUSED_HEAD_RE.search(h))
             for p, f in head_forms[h]:
-                a1 = f[1]
+                a1 = f[2] if h == 'definsn' and len(f) > 2 else f[1]
+                if h == 'definsn' and isinstance(a1, list):
+                    continue
                 if isinstance(a1, Str):
                     nms = [str(a1)]
                 elif isinstance(a1, list):
@@ -531,8 +540,24 @@ def auto_measure_isa(tree, name):
 
 def measure_isas(tree, rules):
     out = {}
-    for name in tree.dirs('src/isa'):
+    for name in sorted(tree.sources.isas):
         rule = rules.get(name)
+        # A family can absorb formerly independent instruction sets. Keep
+        # each model's operation namespace (e.g. both have an ADD).
+        models = sorted({m for m, _ in tree.sources.models[name] if m in rules})
+        if not rule and len(models) > 1:
+            forms, done, groups = [], set(), {}
+            for model in models:
+                sub = measure_isa(tree, name, rules[model])
+                for op in sub['forms']:
+                    key = model + '/' + op
+                    forms.append(key)
+                    groups[key] = model
+                    if op in sub['done']:
+                        done.add(key)
+            out[name] = dict(forms=forms, done=done, groups=groups, kind=auto_kind(tree, name),
+                             auto='models ' + ', '.join(models))
+            continue
         if rule is None:
             out[name] = auto_measure_isa(tree, name)
             continue
