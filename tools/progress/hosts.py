@@ -12,9 +12,66 @@ import re
 import sexp
 
 _REC_PAIR = re.compile(r'^([a-z0-9]+?)(x86|a64|i386|ppc|rv64)(?:m)?\.lisp$')
-_REC_CORE_PREFIX = {'emit', 'gen', 'space', 'vec'}
+_REC_PAIR_STEM = re.compile(r'^([a-z0-9]+?)(x86|a64|i386|ppc|rv64)$')
+_REC_CORE_PREFIX = {'emit', 'gen', 'space', 'vec', 'aot'}
 _OS_PLATFORMS = ('unix', 'win32', 'android', 'dos')
 _RESOLUTE_SKIP = {'common'}
+
+
+def rec_pairs_by_host(tree):
+    """discover {host: set(guests)} live from legacy src/rec/ pairs, zero-file auto pairs
+    (cmake/pairplans.cmake, cmake/recpairs.cmake, src/isel/<g><h>.lisp) and tools/cbcaot/."""
+    rec_dir = os.path.join(tree.root, 'src', 'rec')
+    if not os.path.isdir(rec_dir):
+        return {}
+    rec_files = set(os.listdir(rec_dir))
+    pairs_by_host = {}
+
+    def add_pair(guest, host):
+        if guest and host and guest not in _REC_CORE_PREFIX:
+            pairs_by_host.setdefault(host, set()).add(guest)
+
+    # 1. Legacy src/rec/<guest><host>[m].lisp files (also keeps history.py accurate on older commits)
+    for fn in sorted(rec_files):
+        m = _REC_PAIR.match(fn)
+        if m:
+            add_pair(m.group(1), m.group(2))
+
+    # 2. Zero-file auto pairs in cmake/pairplans.cmake (XSPE_AUTO_PAIR_<guest><host>)
+    if tree.exists('cmake/pairplans.cmake'):
+        pp = tree.text('cmake/pairplans.cmake')
+        for m in re.finditer(r'\bset\s*\(\s*XSPE_AUTO_PAIR_([a-z0-9]+)\b', pp):
+            pm = _REC_PAIR_STEM.match(m.group(1))
+            if pm:
+                add_pair(pm.group(1), pm.group(2))
+
+    # 3. Declarative recompiler pairs in cmake/recpairs.cmake
+    if tree.exists('cmake/recpairs.cmake'):
+        rp = tree.text('cmake/recpairs.cmake')
+        for m in re.finditer(r'\bset\s*\(\s*XSPE_REC_(?:PAIR|PAIR_MODELS|AUTO_REGMAP)_([a-z0-9]+)\b', rp):
+            pm = _REC_PAIR_STEM.match(m.group(1))
+            if pm:
+                add_pair(pm.group(1), pm.group(2))
+        for m in re.finditer(r'\bset\s*\(\s*XSPE_REC_MACHINE_REGMAP_([a-z0-9]+)\s+"([a-z0-9]+)\b', rp):
+            pm = _REC_PAIR_STEM.match(m.group(1))
+            if pm:
+                add_pair(m.group(2), pm.group(2))
+
+    # 4. Remaining src/isel/<guest><host>.lisp pairs recognized by recpairs.cmake when src/rec/guest.lisp exists
+    isel_dir = os.path.join(tree.root, 'src', 'isel')
+    if 'guest.lisp' in rec_files and os.path.isdir(isel_dir):
+        for fn in sorted(os.listdir(isel_dir)):
+            m = _REC_PAIR.match(fn)
+            if m and not fn.endswith('m.lisp'):
+                add_pair(m.group(1), m.group(2))
+
+    # 5. tools/cbcaot/CMakeLists.txt auto guest/regmap instantiations (cbc -> x86, a64, rv64, ...)
+    if tree.exists('tools/cbcaot/CMakeLists.txt'):
+        cb = tree.text('tools/cbcaot/CMakeLists.txt')
+        for m in re.finditer(r'\bxspe_rec_auto_(?:guest|regmap)\s*\([^)]*\s+([a-z0-9]+)\s+([a-z0-9]+)\s*\)', cb):
+            add_pair(m.group(1), m.group(2))
+
+    return pairs_by_host
 
 
 def _isel_hosts(tree, isa_dirs):
@@ -24,8 +81,7 @@ def _isel_hosts(tree, isa_dirs):
     file_set = set(files)
     cpuhost_isas = sorted(d for d in isa_dirs if tree.exists('src/%s/cpuhost.cmake' % isa_dirs[d]))
 
-    # Scalar layers predate DEFINE-ISEL-HOST. Keep those as fallbacks,
-    # but use the registered target for split and relocated tile sets.
+    # Discover SAT/DEFINSN host tile declarations: DEFINE-ISEL-HOST, DEFINE-HOST-TILES, and INSN-HOST.
     defined_tags, paths = {}, {}
     heads = {'define-isel-host', 'define-host-tiles'}
     for rel in sorted(set.union(*(tree.sources.heads[h] for h in heads))):
@@ -39,6 +95,18 @@ def _isel_hosts(tree, isa_dirs):
             defined_tags.setdefault(target, set()).add(tag)
             paths.setdefault(target, set()).add(rel)
 
+    # Also detect DEFINSN-derived (insn-host ...) and SAT state-group (prove-same ...) host layers in src/isel/<isa>.lisp
+    for fn in files:
+        stem = fn[:-5]
+        if stem in isa_dirs or stem == 'i386':
+            txt = tree.text('src/isel/' + fn)
+            if re.search(r'\(\s*(?:isel:)?insn-host\b', txt):
+                defined_tags.setdefault(stem, set()).add('insn-host')
+                paths.setdefault(stem, set()).add('isel/' + fn)
+            elif re.search(r'\(\s*(?:isel:)?prove-same\b', txt):
+                defined_tags.setdefault(stem, set()).add('sat-group')
+                paths.setdefault(stem, set()).add('isel/' + fn)
+
     def size(target):
         sources = paths.get(target, {'isel/' + target + '.lisp'})
         return sum(os.path.getsize(os.path.join(tree.root, 'src', r)) for r in sources)
@@ -46,8 +114,8 @@ def _isel_hosts(tree, isa_dirs):
     # CPU host tile layers: official cpuhost.cmake ISAs + i386 + any other CPU ISA with src/isel/<isa>.lisp
     gpu_stems = {'adreno', 'cuda', 'dxbc', 'dxil', 'i915', 'ir3', 'pica', 'rdna', 'sm89', 'spv', 'usse'}
     gpu_stems.update(t for t in defined_tags if tree.sources.roles.get(t) == 'gpu')
-    isel_core_stems = {'tile', 'front', 'glue', 'guest', 'fuse', 'holes', 'egraph', 'hostisa', 'package'}
-    cpu_names = list(set(cpuhost_isas) | (defined_tags.keys() - gpu_stems))
+    isel_core_stems = {'tile', 'front', 'glue', 'guest', 'fuse', 'holes', 'egraph', 'hostisa', 'package', 'grv'}
+    cpu_names = list((set(cpuhost_isas) | (defined_tags.keys() - gpu_stems)) - isel_core_stems)
     if 'i386.lisp' in file_set and 'i386' not in cpu_names:
         cpu_names.append('i386')
     for fn in files:
@@ -84,8 +152,8 @@ def _isel_hosts(tree, isa_dirs):
                 'bytes': size(stem),
             })
 
-    # GRV (RVSDG) lowering backends: grv<target>.lisp (excluding core grv.lisp/grvexp/grvpass/grvrules/grvrun)
-    grv_core = {'grv', 'grvexp', 'grvpass', 'grvrules', 'grvrun'}
+    # GRV (RVSDG) lowering backends: grv<target>.lisp (excluding shared core/driver files)
+    grv_core = {'grv', 'grvexp', 'grvpass', 'grvpeep', 'grvcover', 'grvrules', 'grvrun', 'grvop', 'grvxl', 'grvxlf'}
     grv = []
     for fn in files:
         stem = fn[:-5]
@@ -96,24 +164,28 @@ def _isel_hosts(tree, isa_dirs):
 
 
 def _rec_hosts(tree, cpuhost_names):
-    """discover native recompiler host backends from src/rec/"""
+    """discover native recompiler host backends from src/rec/, cmake/recpairs.cmake, and tools/cbcaot/"""
     rec_dir = os.path.join(tree.root, 'src', 'rec')
     if not os.path.isdir(rec_dir):
         return []
     files = set(os.listdir(rec_dir))
-    pairs_by_host = {}
-    for fn in sorted(files):
-        m = _REC_PAIR.match(fn)
-        if m and m.group(1) not in _REC_CORE_PREFIX:
-            pairs_by_host.setdefault(m.group(2), set()).add(m.group(1))
+    pairs_by_host = rec_pairs_by_host(tree)
 
     all_hosts = sorted(set(cpuhost_names) | set(pairs_by_host))
     out = []
     for h in all_hosts:
-        has_emit = ('emit%s.lisp' % h) in files or (h == 'i386' and 'emitx86.lisp' in files)
-        has_gen = ('gen%s.lisp' % h) in files or (h == 'i386' and 'genx86.lisp' in files)
-        has_vec = ('vec%s.lisp' % h) in files or (h == 'x86' and 'vec.lisp' in files)
-        has_space = ('space%s.lisp' % h) in files or (h == 'x86' and 'space.lisp' in files)
+        emit_file = 'emitx86.lisp' if h == 'i386' else ('emit%s.lisp' % h)
+        gen_file = 'genx86.lisp' if h == 'i386' else ('gen%s.lisp' % h)
+        has_emit = emit_file in files
+        has_gen = gen_file in files
+        emit_txt = tree.text('src/rec/' + emit_file) if has_emit else ''
+        has_vec = (('vec%s.lisp' % h) in files
+                   or ('vec.lisp' in files and (h == 'x86' or 'rec-vec-' in emit_txt)))
+        has_space = (('space%s.lisp' % h) in files
+                     or ('space.lisp' in files and (h == 'x86' or 'rec-space-' in emit_txt))
+                     or 'define-rec-wide-space' in emit_txt)
+        has_aot = (('aot%s.lisp' % h) in files
+                   or (h != 'i386' and 'aot.lisp' in files and 'rec-aot-emit-thunk' in emit_txt))
         guests = sorted(pairs_by_host.get(h, ()))
         if has_emit and has_gen and len(guests) >= 4:
             tier = 'full'
@@ -128,6 +200,7 @@ def _rec_hosts(tree, cpuhost_names):
             'gen': has_gen,
             'vec': has_vec,
             'space': has_space,
+            'aot': has_aot,
             'guests': guests,
         })
     return out
@@ -188,17 +261,27 @@ def _gpu_presenters(tree):
     """discover host GPU presenters from src/files.cmake (XSPE_GPU STRINGS) and src/present/"""
     fc = tree.text('src/files.cmake')
     m = re.search(r'set_property\s*\(\s*CACHE\s+XSPE_GPU\s+PROPERTY\s+STRINGS\s+([^)]+)\)', fc)
-    names = m.group(1).split() if m else []
+    names = [g for g in (m.group(1).split() if m else []) if g != 'auto']
 
-    # Check which XSPE_GPU branches call FATAL_ERROR (refused / bring-up)
+    # Check which XSPE_GPU branches unconditionally call FATAL_ERROR (refused / bring-up),
+    # ignoring nested platform guards such as if(NOT XSPE_PLATFORM STREQUAL "win32") ... endif().
     refused = set()
     blocks = re.split(r'(?m)^\s*(?:if|elseif)\s*\(\s*XSPE_GPU\s+STREQUAL\s+"([^"]+)"\s*\)', fc)
     for i in range(1, len(blocks) - 1, 2):
         gname, body = blocks[i], blocks[i + 1]
-        # stop at next else()/endif()
-        body = re.split(r'(?m)^\s*(?:else|endif)\s*\(', body, maxsplit=1)[0]
-        if 'FATAL_ERROR' in body:
-            refused.add(gname)
+        depth = 0
+        for line in body.splitlines():
+            s = line.strip()
+            if re.match(r'^if\s*\(', s):
+                depth += 1
+            elif re.match(r'^endif\s*\(', s):
+                if depth == 0:
+                    break
+                depth -= 1
+            elif depth == 0 and re.match(r'^else\s*\(', s):
+                break
+            elif depth == 0 and 'FATAL_ERROR' in s:
+                refused.add(gname)
 
     # Check XSPE_GPU_HAS_RASTER block in src/files.cmake (slice from nearest if( before set(XSPE_GPU_HAS_RASTER ON))
     raster_set = set()

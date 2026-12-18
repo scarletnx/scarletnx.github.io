@@ -275,7 +275,7 @@ def hosts_page(data, stamp, have_png=True):
     h = data['hosts']
     rec_rows = []
     for x in sorted(h['rec'], key=lambda r: (-len(r['guests']), r['id'])):
-        caps = ', '.join(k for k in ('emit', 'gen', 'vec', 'space') if x[k]) or 'none'
+        caps = ', '.join(k for k in ('emit', 'gen', 'vec', 'space', 'aot') if x.get(k)) or 'none'
         rec_rows.append('<tr><td><code>%s</code><td>%s<td>%s<td>%d (%s)'
                         % (esc(x['id']), esc(x['tier']), esc(caps), len(x['guests']),
                            esc(', '.join(x['guests']) or '-')))

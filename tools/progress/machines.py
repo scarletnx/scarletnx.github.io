@@ -9,6 +9,7 @@ import os
 import re
 
 import devices
+import hosts
 import scan
 import sexp
 from sexp import Str, symbol
@@ -110,15 +111,11 @@ def _calls(tree, files):
 
 
 def _rec_hosts_map(tree):
-    """{guest_isa: sorted [host_isa]} discovered live from src/rec/"""
-    rec_dir = os.path.join(tree.root, 'src', 'rec')
-    if not os.path.isdir(rec_dir):
-        return {}
+    """{guest_isa: sorted [host_isa]} discovered live from src/rec/, cmake/recpairs.cmake, and tools/cbcaot/"""
     out = {}
-    for fn in os.listdir(rec_dir):
-        m = _REC_PAIR_RE.match(fn)
-        if m and m.group(1) not in _REC_CORE:
-            out.setdefault(m.group(1), set()).add(m.group(2))
+    for host, guests in hosts.rec_pairs_by_host(tree).items():
+        for g in guests:
+            out.setdefault(g, set()).add(host)
     return {k: sorted(v) for k, v in out.items()}
 
 
@@ -135,7 +132,7 @@ def _infer_category(name, mc_text, guests):
     if 'arcade' in hdr or short in ('neogeo', 'cps1', 'cps2', 'cps3', 'midway8080', 'pacman', 'galaxian',
                                     'segas16', 'williams', 'dkong', 'taitof2', 'toaplan1', 'cave'):
         return 'arcade'
-    if short in ('android', 'arm64', 'ios', 'win32', 'adsp', 'cdsp', 'cbc', 'flash', 'jvm', 'subleq') or \
+    if short in ('android', 'arm64', 'ios', 'win32', 'adsp', 'cdsp', 'cbc', 'flash', 'jvm', 'subleq', 'wasm') or \
             name.startswith('android/') or any(w in hdr for w in ('virtual machine', 'bytecode', 'snapdragon', 'el0 hle')):
         return 'os_vm'
     if any(w in hdr for w in ('home computer', 'personal computer', 'microcomputer', 'workstation', 'quadra',
@@ -153,7 +150,7 @@ def _maturity_tier(skeleton, comps, rec_hosts):
         return 'skeleton'
     has_io = bool(comps.get('loader')) and (bool(comps.get('video')) or bool(comps.get('audio')))
     if rec_hosts:
-        if len(rec_hosts) >= 2 and 'a64' in rec_hosts and comps.get('video'):
+        if len(rec_hosts) >= 2 and (comps.get('video') or any(h in ('a64', 'rv64') for h in rec_hosts)):
             return 'native_multi'
         return 'native_x86'
     if has_io:
