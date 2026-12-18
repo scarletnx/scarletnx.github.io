@@ -645,6 +645,65 @@ h_by = {t['name']: t for t in h_funcs['horizon']}
 check('horizon defipc-command 3-state', h_by['IPC commands']['states'], ['impl', 'stub', 'stub', 'unimpl'])
 check('horizon defhook 3-state', h_by['SDK hooks']['states'], ['impl', 'stub'])
 shutil.rmtree(h_ipc_root)
+
+# ---- Zero-file auto pairs, host-neutral space/aot, insn-host, GRV filtering, dx8 vs agx, wasm os_vm
+auto_root = tree({
+    'src/isa/x86/cpuhost.cmake': '# x86\n',
+    'src/isa/x86/sem.lisp': '(defx86 nop)\n',
+    'src/isa/rv64/cpuhost.cmake': '# rv64\n',
+    'src/isa/rv64/sem.lisp': '(defrv nop)\n',
+    'src/isa/cbc/sem.lisp': '(defcbc nop)\n',
+    'src/isa/wasm/sem.lisp': '(defwasm nop)\n',
+    'src/isel/x86.lisp': '(define-isel-host :x86)\n',
+    'src/isel/rv64.lisp': '(insn-host \'isa.rv64::rv64 :form-bytes 4)\n',
+    'src/isel/grvspv.lisp': '(defun g () 0)\n',
+    'src/isel/grvop.lisp': '(defun g () 0)\n',
+    'src/isel/grvxl.lisp': '(define-isel-host :grv-gpu-int)\n',
+    'src/rec/guest.lisp': '(defun g () 0)\n',
+    'src/rec/space.lisp': '(defun s () 0)\n',
+    'src/rec/aot.lisp': '(defun a () 0)\n',
+    'src/rec/emitx86.lisp': '(defun rec-aot-emit-thunk () 0)\n',
+    'src/rec/genx86.lisp': '(defun g () 0)\n',
+    'src/rec/emitrv64.lisp': '(defmacro define-rec-wide-space (s) s) (defun rec-aot-emit-thunk () 0)\n',
+    'src/rec/genrv64.lisp': '(defun g () 0)\n',
+    'cmake/pairplans.cmake': 'set(XSPE_AUTO_PAIR_ppcx86 ":guest isa.ppc::ppu :host :x86")\n'
+                             'set(XSPE_AUTO_PAIR_spux86 ":guest isa.spu::spu :host :x86")\n'
+                             'set(XSPE_AUTO_PAIR_a64x86 ":guest isa.a64::a64 :host :x86")\n'
+                             'set(XSPE_AUTO_PAIR_cbcx86 ":guest isa.cbc::cbc :host :x86")\n',
+    'cmake/recpairs.cmake': 'set(XSPE_REC_PAIR_MODELS_mipsx86 vr4300)\n',
+    'tools/cbcaot/CMakeLists.txt': 'xspe_rec_auto_guest(cbcaot_rv64_lisp "${gen}" cbc rv64)\n',
+    'src/files.cmake':
+        'set_property(CACHE XSPE_GPU PROPERTY STRINGS auto vk dx8 agx)\n'
+        'if(XSPE_GPU STREQUAL "vk")\n  set(XSPE_GPU_ISAS vk)\n'
+        'elseif(XSPE_GPU STREQUAL "dx8")\n  if(NOT XSPE_PLATFORM STREQUAL "win32")\n'
+        '    message(FATAL_ERROR "dx8 needs win32")\n  endif()\n'
+        'elseif(XSPE_GPU STREQUAL "agx")\n  message(FATAL_ERROR "XSPE_GPU=agx: refused")\nendif()\n'
+        'if(XSPE_GPU MATCHES "^(vk)$")\n  set(XSPE_GPU_HAS_RASTER ON)\nendif()\n',
+    'src/sys/cbc/machine.cmake': 'set(XSPE_GUESTS cbc)\nset(XSPE_MACHINE_REC cbc)\n',
+    'src/sys/cbc/main.lisp': '(defun machine-boot () 0)\n',
+    'src/sys/wasm/machine.cmake': 'set(XSPE_GUESTS wasm)\n',
+    'src/sys/wasm/main.lisp': '(defun machine-boot () 0)\n',
+})
+at = scan.Tree(auto_root)
+ah = hosts_mod.measure(at)
+rec_by = {r['id']: r for r in ah['rec']}
+check('auto rec hosts active', ah['totals']['rec'], [2, 2])
+check('auto x86 full tier', (rec_by['x86']['tier'], rec_by['x86']['space'], rec_by['x86']['aot']), ('full', True, True))
+check('auto rv64 active tier', (rec_by['rv64']['tier'], rec_by['rv64']['space'], rec_by['rv64']['aot'], rec_by['rv64']['guests']),
+      ('active', True, True, ['cbc']))
+cpu_by = {c['id']: c for c in ah['isel']['cpu']}
+check('insn-host rv64 SAT', cpu_by['rv64']['sat_host'], True)
+check('grv excluded from cpu isel', 'grv' in cpu_by, False)
+check('grv helpers excluded', [g['id'] for g in ah['isel']['grv']], ['spv'])
+pres_by = {p['id']: p for p in ah['present']}
+check('auto skipped from presenters', 'auto' in pres_by, False)
+check('dx8 platform guard not refused', (pres_by['dx8']['tier'], pres_by['dx8']['refused']), ('presenter', False))
+check('agx unconditionally refused', (pres_by['agx']['tier'], pres_by['agx']['refused']), ('bringup', True))
+ams, _, _ = machines.measure_machines(at, rules, {'cbc': 'vm', 'wasm': 'vm'})
+check('cbc auto rec_hosts multi', (ams['cbc']['rec_hosts'], ams['cbc']['tier']), (['rv64', 'x86'], 'native_multi'))
+check('wasm categorized as os_vm', ams['wasm']['category'], 'os_vm')
+shutil.rmtree(auto_root)
+
 shutil.rmtree(mroot)
 
 print('OK' if not bad else '%d failed' % bad)
