@@ -148,14 +148,17 @@ class Reader:
     such forms"""
 
     def __init__(self, root, dirs, readers, core, more=()):
-        self.root, self.readers = root, readers
-        self.files = xs.lisp_files(root, *dirs)
+        self.start(root, xs.lisp_files(root, *dirs), readers, core, xs.lisp_files(root, *more))
+
+    def start(self, root, files, readers, core, more):
+        """FILES are read; MORE's macros and values are known besides"""
+        self.root, self.readers, self.files = root, readers, files
         self.hooks, self.unread = [], []
         self.lisp = gx.Lisp()
         for f in core:
             self.lisp.define(f)
         own = set()
-        for rel in sorted(set(xs.lisp_files(root, *more)) - set(self.files)) + self.files:
+        for rel in sorted(set(more) - set(self.files)) + self.files:
             for f, _, _ in xs.Src.get(root, rel).forms:
                 self.lisp.define(f)
                 for g in walk_defs(f, 'defmacro'):
@@ -632,14 +635,15 @@ class Pages:
         END (a table's), cut over pages under PAGE_MAX, each page opening and closing the sections it has -> each
         block's page"""
         pages, cur, size = [], [], len(head.encode())
-        for k, (_, _, blocks) in enumerate(sections):
+        for k, (start, end, blocks) in enumerate(sections):
+            around = len(start.encode()) + len(end.encode())
             for b in blocks:
                 n = len(b.encode()) + 1
-                if cur and size + n > PAGE_MAX:
+                if cur and size + n + (around if cur[-1][0] != k else 0) > PAGE_MAX:
                     pages.append(cur)
                     cur, size = [], 2048
+                size += n + (around if not cur or cur[-1][0] != k else 0)
                 cur.append((k, b))
-                size += n
         pages.append(cur)
         base = rel.rsplit('/', 1)[-1]
         for k, chunk in enumerate(pages):
@@ -782,22 +786,23 @@ def said_types(protos, n, made):
 
 
 class Site:
-    """OUT's pages: the crumbs from the main page through the xspe models, and the manuals' stylesheet"""
+    """OUT's pages: the crumbs from the main page through the xspe models, and the manuals' stylesheet. PART is OUT's
+    folder in manual/, SECTION its name, TOOL what makes it (tools/gen-xspe-machines.py's are other ones)"""
 
-    def __init__(self, out, commit):
-        self.out, self.commit = out, commit
+    def __init__(self, out, commit, part='xspe-hooks', section=SECTION, tool='gen-xspe-hooks.py'):
+        self.out, self.commit, self.part, self.section, self.tool = out, commit, part, section, tool
 
     def page(self, rel, title, crumbs, body):
         up = '../' * (rel.count('/') + 1)  # to manual/
         nav = (f'<p class="nav"><a href="{up}../">ScarletNX</a> / <a href="{up}xspe/">xspe models</a> / '
-               f'<a href="{up}xspe-hooks/">{SECTION}</a>' +
-               ''.join(f' / <a href="{up}xspe-hooks/{h}">{esc(t)}</a>' for h, t in crumbs) + '</p>')
+               f'<a href="{up}{self.part}/">{self.section}</a>' +
+               ''.join(f' / <a href="{up}{self.part}/{h}">{esc(t)}</a>' for h, t in crumbs) + '</p>')
         src = f'<a href="{REPO}/tree/{self.commit}">{self.commit[:12]}</a>' if self.commit else 'its checkout'
         doc = (f'<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
                f'<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-               f'<meta name="color-scheme" content="light dark">\n<title>{esc(title)} - xspe hooks</title>\n'
+               f'<meta name="color-scheme" content="light dark">\n<title>{esc(title)} - {self.section}</title>\n'
                f'<link rel="stylesheet" href="{up}manual.css">\n</head>\n<body>\n{nav}\n{body}\n<hr>\n'
-               f'<p class="foot">Made from <a href="{REPO}">xspe</a> at {src} by tools/gen-xspe-hooks.py. xspe is '
+               f'<p class="foot">Made from <a href="{REPO}">xspe</a> at {src} by tools/{self.tool}. xspe is '
                f'GPL-3.0-or-later.</p>\n</body>\n</html>\n')
         path = os.path.join(self.out, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
