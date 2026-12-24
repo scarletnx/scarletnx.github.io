@@ -23,14 +23,20 @@ forms from the checkout, as the Lisp would see them, never from a list kept here
   PS4 and PS5 (Orbis): DEFHLE, DEFHLE-FP, DEFHLE-TODO, DEFHLE-OBJECT, DEFHLE-NAMED, DEFHLE-ALIAS under
     src/os/orbis/hle (shared), src/sys/ps4/hle and src/sys/ps5/hle, by library; a NID is src/os/orbis/nid.lisp's
     (SHA-1 of the name and its salt, eleven characters).
-  Xbox Series X|S: DEFXHLE, DEFXHLE-TODO (src/sys/xsx/hle) over the export table (src/sys/xsx/gen/exports.lisp,
-    DEFXDLL): an export no form defines is the dispatch's stub.
+  Xbox Series X|S: DEFXHLE, DEFXHLE-TODO over the export table (gen/exports.lisp, DEFXDLL), both under src/os/xbox or
+    src/sys/xsx: an export no form defines is the dispatch's stub.
   Windows (win32): DEFWIN32-STDCALL, -CDECL, -THISCALL, -FASTCALL and -STUB (src/os/win32), by the DLL of the
     file's DEFWIN32-DLL.
   PS3: DEFHLE and DEFHLE-TODO by PRX module (a NID is SHA-1 of the name and src/sys/ps3/lv2/nid.lisp's suffix), and
-    the lv2 syscalls (DEFLV2, DEFLV2-TODO: sc, selected by r11).
+    the lv2 syscalls (DEFLV2, DEFLV2-TODO: sc, selected by r11; a DEFLV2 by name has its number and prototype in
+    src/os/lv2's DEFSVC-DECL).
   PSP: DEFPHLE (nid "name" (args) body), src/sys/psp/hle, by file.
   Xbox: the kernel's exports by ordinal (src/sys/xbox/kernel/gen/exports.lisp) and their DEFKERNEL and DEFKDATA.
+
+A hook's prototype is its declaration's: RESULT (TYPE NAME, ...), each type by the name its platform's own keys and type
+table give it (NVN's :nvn-ret, :nvn-args and DEFNVN-TYPE, win32's :win-ret, :win-args and DEFWIN32-TYPE; found by their
+shape, gen-xspe-sys.py's PROTO_OF and TYPES_OF), else the ABI class of :ret and :args. OUT/PART/types.html has the
+tables' types: kind, class, an enum's values, and the UNVERIFIED paragraph of a table's file when it has one.
 
 A form whose head is a macro of its platform that writes one of those forms (a wrapper: the Orbis HLE's DEFPOSIX,
 DEFPTHREAD, DEFATTR-SET, the Vita's DEFVHLE-ANSWER, the PS5's DEFHLE-AS ...) is expanded as the Lisp expands it, by
@@ -80,7 +86,8 @@ def low(x):
     return str(x).lower()
 
 
-Hook = collections.namedtuple('Hook', 'group name key status note rel line way')
+# PROTO is gen-xspe-sys.py's Proto of its declaration, None where the declaration has no prototype
+Hook = collections.namedtuple('Hook', 'group name key status note rel line way proto', defaults=(None,))
 
 
 def split(items):
@@ -92,13 +99,19 @@ def split(items):
     return plist, list(items[k:])
 
 
-def proto_body(items):
-    """a platform's (... plist body) or (... (params) body) -> (plist, body)"""
+def proto_body(items, cls=None):
+    """a platform's (... plist body) or (... (params) body) -> (plist, body); PARAMS alone are each a CLS, or, with
+    none, said elsewhere (the Vita's NID table)"""
     if items and isinstance(items[0], gx.Sym) and str(items[0]).startswith(':'):
         return split(items)
     if items and isinstance(items[0], list):
-        return {}, list(items[1:])
+        return words(items[0], cls) if cls else {}, list(items[1:])
     return {}, list(items)
+
+
+def words(params, cls, ret=None):
+    """the prototype of a form whose PARAMS are names alone, or (name type): each a CLS, as its macro reads it"""
+    return {':ret': ret or cls, ':args': [a if isinstance(a, list) else [a, cls] for a in params]}
 
 
 def const_p(x):
@@ -219,6 +232,7 @@ def horizon(root, core, nvn):
         st = status_of(body)
         if st:
             bodies.setdefault(low(f[1]), (st, s.rel, s.line(start)))
+    types = xs.types_of(root, 'horizon', 'nx', 'ounce')
     out = []
     for f, plist, body, s, start, end in raw:
         if ('nvn' in xs.index(root).packages[s.rel] or '/nvn/' in s.rel) != nvn:
@@ -237,7 +251,7 @@ def horizon(root, core, nvn):
         dm = gm.demangle(sym)
         name = f'<code>{esc(dm)}</code><br><small><code>{esc(sym)}</code></small>' if dm else f'<code>{esc(sym)}</code>'
         out.append(Hook(low(plist.get(':family', '?')), name, esc(ver), st, note, s.rel, s.line(start),
-                        way(plist, ':any', ':thunk')))
+                        way(plist, ':any', ':thunk'), xs.proto_of(plist, types)))
     return out, None
 
 
@@ -252,12 +266,15 @@ def horizon_svc(root, core):
     for f, start, end in s.forms:
         if gx.head(f) != 'defsvc-decl':
             continue
-        flags = [low(x).lstrip(':') for x in split(f[4:])[0].get(':flags') or []]
+        plist = split(f[4:])[0]
+        flags = [low(x).lstrip(':') for x in plist.get(':flags') or []]
+        # an argument that goes out: (out "Type"), in its registers or through its address
+        args = [[a[0], a[1] if low(a[2]) == ':in' else [gx.Sym('out'), a[1]]] for a in plist.get(':args') or []]
         b = bodies.get(low(f[2]))
         st = (b[0][0], f'{b[0][1]} (DEFSVC {b[1].rsplit("/", 1)[-1]}:{b[2]})') if b else \
             ('stub', 'a stub (hos.svc)') if 'stub' in flags else ('none', 'no DEFSVC')
         out.append(Hook('svc', f'<code>{esc(f[3])}</code>', f'svc #0x{f[1]:02X}', st[0], st[1], rel,
-                        s.line(start), 'address (svc #imm), thunk'))
+                        s.line(start), 'address (svc #imm), thunk', xs.proto_of({**plist, ':args': args})))
     return out, None
 
 
@@ -270,7 +287,7 @@ def ps1_bios(root, core):
         st = status_of(body) or ('none', 'no body')
         return [Hook(entry, f'<code>{esc(f[3])}</code>', f'{entry} t1=' + ' '.join(f'0x{n:02X}' for n in nums),
                      st[0], st[1], s.rel, s.line(start),
-                     'address (t1), ' + low(plist.get(':install', ':thunk')).lstrip(':'))]
+                     'address (t1), ' + low(plist.get(':install', ':thunk')).lstrip(':'), xs.proto_of(plist))]
     r = Reader(root, ['ps1'], {'defbios': defbios}, core).run()
     return r.hooks, r
 
@@ -281,7 +298,7 @@ def n64(root, core):
         st = status_of(body) or ('none', 'no body')
         n = len(plist.get(':patterns') or [1])
         return [Hook('libultra', f'<code>{esc(f[1])}</code>', f'{n} pattern{"s" if n > 1 else ""}', st[0], st[1],
-                     s.rel, s.line(start), way(plist, ':match', ':any'))]
+                     s.rel, s.line(start), way(plist, ':match', ':any'), xs.proto_of(plist))]
     r = Reader(root, ['n64'], {'defultra': defultra}, core).run()
     return r.hooks, r
 
@@ -293,12 +310,15 @@ def vita(root, core):
             s = xs.Src.get(root, rel)
             for f, start, end in s.forms:
                 if gx.head(f) == 'defvnid' or (gx.head(f) == 'defvnid-more' and f[1] not in table):
-                    table[f[1]] = (str(f[2]), str(f[3]), rel, s.line(start))
+                    # DEFVNID: NID "name" "family" ret place ((name type place) ...); -MORE has the name alone
+                    table[f[1]] = (str(f[2]), str(f[3]), rel, s.line(start), xs.proto_of(
+                        {':ret': f[4], ':args': f[6], **split(f[7:])[0]}) if gx.head(f) == 'defvnid' else None)
     by_name = {v[0]: k for k, v in table.items()}
     found = {}
 
     def add(nid, name, st, s, line, plist):
-        found.setdefault(nid if nid is not None else name, (name, st, s.rel, line, way(plist, ':import', ':thunk')))
+        found.setdefault(nid if nid is not None else name, (name, st, s.rel, line, way(plist, ':import', ':thunk'),
+                                                           xs.proto_of(plist)))
         return []
 
     def defvhle(f, s, start, end):
@@ -318,16 +338,17 @@ def vita(root, core):
     r = Reader(root, ['vita'], {'defvhle': defvhle, 'defvhle-nid': defvhle_nid, 'defvhle-todo': defvhle_todo},
                core).run()
     out = []
-    for nid, (name, fam, rel, line) in table.items():
+    for nid, (name, fam, rel, line, pr) in table.items():
         h = found.pop(nid, None)
         if h:
-            out.append(Hook(fam, f'<code>{esc(name)}</code>', f'0x{nid:08X}', h[1][0], h[1][1], h[2], h[3], h[4]))
+            out.append(Hook(fam, f'<code>{esc(name)}</code>', f'0x{nid:08X}', h[1][0], h[1][1], h[2], h[3], h[4],
+                            h[5] or pr))
         else:
             out.append(Hook(fam, f'<code>{esc(name)}</code>', f'0x{nid:08X}', 'none', 'in the NID table, no HLE',
-                            rel, line, 'import, thunk'))
-    for k, (name, st, rel, line, w) in found.items():
+                            rel, line, 'import, thunk', pr))
+    for k, (name, st, rel, line, w, pr) in found.items():
         out.append(Hook('(not in the table)', f'<code>{esc(name)}</code>', f'0x{k:08X}' if isinstance(k, int) else '',
-                        st[0], st[1], rel, line, w))
+                        st[0], st[1], rel, line, w, pr))
     return out, r
 
 
@@ -346,14 +367,17 @@ def orbis(root, core, dirs):
 
     def hook(lib, name, st, s, line, plist, shown=None):
         return Hook(str(lib), f'<code>{esc(shown or name)}</code>', f'<code>{esc(nid(str(name)))}</code>', st[0], st[1],
-                    s.rel, line, way(plist, ':import', ':thunk'))
+                    s.rel, line, way(plist, ':import', ':thunk'), xs.proto_of(plist))
 
     def defhle(f, s, start, end):
-        plist, body = proto_body(f[3:])
+        plist, body = proto_body(f[3:], 'u64')
         return [hook(f[1], f[2], status_of(body) or ('none', 'no body'), s, name_line(s, start, end, f[2]), plist)]
 
     def defhle_fp(f, s, start, end):
-        return [hook(f[1], f[2], status_of(f[5:]) or ('none', 'no body'), s, name_line(s, start, end, f[2]), {})]
+        def cls(t):
+            return ':u64' if low(t) == ':int' else t
+        return [hook(f[1], f[2], status_of(f[5:]) or ('none', 'no body'), s, name_line(s, start, end, f[2]),
+                     {':ret': cls(f[3]), ':args': [[a[0], cls(a[1])] for a in f[4]]})]
 
     def defhle_todo(f, s, start, end):
         out, items = [], list(f[2:])
@@ -373,7 +397,7 @@ def orbis(root, core, dirs):
                      name_line(s, start, end, f[2]), {})]
 
     def defhle_named(f, s, start, end):
-        plist, body = proto_body(f[4:])
+        plist, body = proto_body(f[4:], 'u64')
         return [hook(f[1], f[2], status_of(body) or ('none', 'no body'), s, name_line(s, start, end, f[2]), plist,
                      f'{f[3]} {f[2]}')]
 
@@ -388,43 +412,46 @@ def orbis(root, core, dirs):
 
 def xsx(root, core):
     exports = {}
-    rel = xs.index(root).find('xsx', 'defxdll')
-    if os.path.isfile(os.path.join(root, rel)):
+    owners = ('xsx', 'xbox')  # the console's machine and, since it has a layer of its own, src/os/xbox
+    for rel in (r for o in owners for r in xs.index(root).files(o, 'defxdll')):
         s = xs.Src.get(root, rel)
         for f, start, end in s.forms:
             if gx.head(f) == 'defxdll':
                 for e in f[2:]:
-                    exports[(low(f[1]), str(e[0]))] = (str(f[1]), e[1], rel, s.line_of(start, end, f'"{e[0]}"'))
+                    exports[(low(f[1]), str(e[0]))] = (str(f[1]), e[1], rel, s.line_of(start, end, f'"{e[0]}"'),
+                                                          xs.proto_of(split(e[2:])[0]))
     found = {}
 
     def defxhle(f, s, start, end):
         plist, body = split(f[3:])
         st = status_of(body) or ('none', 'no body')
         for dll in (f[1] if isinstance(f[1], list) else [f[1]]):
-            found.setdefault((low(dll), str(f[2])), (str(dll), st, s.rel, name_line(s, start, end, f[2])))
+            found.setdefault((low(dll), str(f[2])), (str(dll), st, s.rel, name_line(s, start, end, f[2]),
+                                                     xs.proto_of(plist)))
         return []
 
     def defxhle_todo(f, s, start, end):
         for n in f[2:]:
             if isinstance(n, gx.Str):
                 found.setdefault((low(f[1]), str(n)), (str(f[1]), ('todo', 'todo: a stub that says it'), s.rel,
-                                                         name_line(s, start, end, n)))
+                                                         name_line(s, start, end, n), None))
         return []
-    r = Reader(root, ['xsx'], {'defxhle': defxhle, 'defxhle-todo': defxhle_todo}, core).run()
+    r = Reader(root, owners, {'defxhle': defxhle, 'defxhle-todo': defxhle_todo}, core).run()
     out = []
-    for k, (dll, st, rel_, line) in found.items():
-        e = exports.pop(k, None)
+    for k, (dll, st, rel_, line, pr) in found.items():
+        e = exports.pop(k, None)  # a form with no :ret takes the table's prototype
         out.append(Hook(dll, f'<code>{esc(k[1])}</code>', '' if not e or e[1] is None or low(e[1]) == 'nil'
-                        else str(e[1]), st[0], st[1], rel_, line, 'import, thunk'))
-    for (_, name), (dll, ordinal, rel_, line) in exports.items():
+                        else str(e[1]), st[0], st[1], rel_, line, 'import, thunk', pr or (e and e[4])))
+    for (_, name), (dll, ordinal, rel_, line, pr) in exports.items():
         out.append(Hook(dll, f'<code>{esc(name)}</code>',
                         '' if ordinal is None or low(ordinal) == 'nil' else str(ordinal),
-                        'stub', 'in the export table: the dispatch\'s stub', rel_, line, 'import, thunk'))
+                        'stub', 'in the export table: the dispatch\'s stub', rel_, line, 'import, thunk', pr))
     return out, r
 
 
 def win32(root, core):
     files = xs.lisp_files(root, 'win32')
+    types = xs.types_of(root, 'win32')
     out = []
     conv = {'defwin32-stdcall': 'stdcall', 'defwin32-cdecl': 'cdecl', 'defwin32-thiscall': 'thiscall',
             'defwin32-fastcall': 'fastcall', 'defwin32-stub': 'stub'}
@@ -442,7 +469,7 @@ def win32(root, core):
                 out.append(Hook(dll or rel.rsplit('/', 1)[-1][:-5], f'<code>{esc(f[1])}</code>',
                                 '' if o is None else str(o), st[0], conv[h] if st[0] == 'none' else st[1], rel,
                                 s.line(start),
-                                way(plist, ':import', ':thunk')))
+                                way(plist, ':import', ':thunk'), xs.proto_of(plist, types)))
     return out, None
 
 
@@ -456,7 +483,8 @@ def ps3(root, core):
         nid = opts.get(':nid') if isinstance(opts.get(':nid'), int) else xs.sha_le(str(f[2]), suffix, 4)
         st = status_of(body) or ('none', 'no body')
         return [Hook(str(f[1]), f'<code>{esc(f[2])}</code>', f'0x{nid:08X}', st[0], st[1], s.rel,
-                     name_line(s, start, end, f[2]), 'import, thunk')]
+                     name_line(s, start, end, f[2]), 'import, thunk',
+                     xs.proto_of(words(f[3], 'u64', opts.get(':returns', 's32'))))]
 
     def defhle_todo(f, s, start, end):
         out = []
@@ -468,10 +496,10 @@ def ps3(root, core):
         return out
 
     def deflv2(f, s, start, end):
-        opts, body = xs.opts_body(f[4:])
+        number, name, plist, body = xs.lv2_parts(root, f)
         st = status_of(body) or ('none', 'no body')
-        return [Hook('lv2 syscalls', f'<code>{esc(f[2])}</code>', f'sc r11={f[1]}', st[0], st[1], s.rel,
-                     s.line(start), 'address (r11), thunk')]
+        return [Hook('lv2 syscalls', f'<code>{esc(name)}</code>', f'sc r11={number}', st[0], st[1], s.rel,
+                     s.line(start), 'address (r11), thunk', xs.proto_of(plist))]
 
     def deflv2_todo(f, s, start, end):
         return [Hook('lv2 syscalls', f'<code>{esc(e[1])}</code>', f'sc r11={e[0]}', 'todo',
@@ -486,7 +514,7 @@ def psp(root, core):
     def defphle(f, s, start, end):
         st = status_of(f[4:]) or ('none', 'no body')
         return [Hook(s.rel.rsplit('/', 1)[-1][:-5], f'<code>{esc(f[2])}</code>', f'0x{f[1]:08X}', st[0], st[1],
-                     s.rel, s.line(start), 'import, thunk')]
+                     s.rel, s.line(start), 'import, thunk', xs.proto_of(words(f[3], 'u32')))]
     r = Reader(root, ['psp'], {'defphle': defphle}, core).run()
     return r.hooks, r
 
@@ -505,13 +533,14 @@ def xbox(root, core):
     bodies = {}
     for f, s2, start, end in xs.defs(root, xs.lisp_files(root, 'xbox'), {'defkernel', 'defkdata'}):
         st = (status_of(f[3:]) or ('none', 'no body')) if gx.head(f) == 'defkernel' else ('body', 'data: its contents')
-        bodies[str(f[1])] = (st, s2.rel, s2.line(start))
+        bodies[str(f[1])] = (st, s2.rel, s2.line(start),
+                             xs.proto_of(words(f[2], 'u32')) if gx.head(f) == 'defkernel' else None)
     out = []
     for e in exports:
         b = bodies.get(str(e[1]))
         if b:
             out.append(Hook('xboxkrnl.exe', f'<code>{esc(e[1])}</code>', str(e[0]), b[0][0], b[0][1], b[1], b[2],
-                            f'import ({low(e[2]).lstrip(":")}), thunk'))
+                            f'import ({low(e[2]).lstrip(":")}), thunk', b[3]))
         else:
             out.append(Hook('xboxkrnl.exe', f'<code>{esc(e[1])}</code>', str(e[0]), 'none',
                             'no body: refused, the run stops', rel, s.line_of(0, len(s.text), f'"{e[1]}"'),
@@ -600,7 +629,8 @@ class Pages:
 
     def write(self, rel, title, crumbs, head, sections):
         """REL.html (REL-2.html ...): HEAD then SECTIONS, each (start, end, blocks): the blocks between START and
-        END (a table's), cut over pages under PAGE_MAX, each page opening and closing the sections it has"""
+        END (a table's), cut over pages under PAGE_MAX, each page opening and closing the sections it has -> each
+        block's page"""
         pages, cur, size = [], [], len(head.encode())
         for k, (_, _, blocks) in enumerate(sections):
             for b in blocks:
@@ -628,6 +658,7 @@ class Pages:
                 parts.append(sections[last][1])
             body = (head if k == 0 else f'<h1>{esc(title)} ({k + 1})</h1>') + nav + '\n'.join(parts) + nav
             self.site.page(f'{rel if k == 0 else f"{rel}-{k + 1}"}.html', title, crumbs, body)
+        return [f'{base}.html' if k == 0 else f'{base}-{k + 1}.html' for k, chunk in enumerate(pages) for _ in chunk]
 
 
 def page_name(text):
@@ -643,34 +674,46 @@ def name_key(h):
     return re.sub('<[^>]+>', '', h.name).lower()
 
 
-def group_page(P, rel, title, crumbs, col, items):
-    """a group's hooks: a table of those with HLE (implemented, stub, todo), then those with none as a list; what
-    the group's hooks share (how they are found, their file) is said once above"""
+def group_page(P, rel, title, crumbs, col, items, links):
+    """a group's hooks: a table of those with HLE (implemented, stub, todo), then those with none, a table where they
+    have prototypes, else a list; what the group's hooks share (how they are found, their file) is said once above.
+    LINKS {type symbol: href}"""
     cs, _ = counts(items)
     ways, files = {h.way for h in items}, {h.rel for h in items}
     one_way, one_file = len(ways) == 1, len(files) == 1
     said = dict(STATUS)
+    protos = [h.proto for h in items]
+    sig, none_sig = any(protos), any(h.proto for h in items if h.status == 'none')
+
+    def proto(h):
+        return f'<td>{xs.proto_html(h.proto, links) if h.proto else "not declared"}</td>'
 
     def where(h):
         return str(h.line) if one_file else \
             f'<a class="src" href="{P.src(h.rel, h.line)}">{esc(h.rel.rsplit("/", 1)[-1])}:{h.line}</a>'
-    rows = [f'<tr><td>{h.name}</td><td>{h.key}</td>' + ('' if one_way else f'<td>{esc(h.way)}</td>') +
+    rows = [f'<tr><td>{h.name}</td><td>{h.key}</td>' + (proto(h) if sig else '') +
+            ('' if one_way else f'<td>{esc(h.way)}</td>') +
             f'<td>{said[h.status]}{": " + h.note if h.note and h.note != said[h.status] else ""}</td>'
             f'<td>{where(h)}</td></tr>' for h in sorted(items, key=name_key) if h.status != 'none']
     none = sorted((h for h in items if h.status == 'none'), key=name_key)
     notes = collections.Counter(h.note for h in none)
     common = notes.most_common(1)[0][0] if notes else ''
-    rest = [f'<li>{h.name}{" " + h.key if h.key else ""}' + (f' ({h.note})' if h.note != common else '') +
+    rest = [f'<tr><td>{h.name}' + (f' ({h.note})' if h.note != common else '') + f'</td><td>{h.key}</td>{proto(h)}'
+            f'<td>{where(h)}</td></tr>' for h in none] if none_sig else [
+            f'<li>{h.name}{" " + h.key if h.key else ""}' + (f' ({h.note})' if h.note != common else '') +
             f' <small>{where(h)}</small></li>' for h in none]
     head = (f'<h1>{esc(title)}</h1><p>{len(items)} hooks: ' + ', '.join(f'{n} {t}' for n, (_, t) in zip(cs, STATUS)) +
             '.' + (f' Found by, taken over by: {esc(next(iter(ways)))}.' if one_way else '') +
             (f' All in <a class="src" href="{P.src(next(iter(files)), 1)}">{esc(next(iter(files)))}</a>, at the '
-             'lines given.' if one_file else '') + '</p>')
-    sections = [(f'<table class="fields"><tr><th>Function</th><th>{esc(col)}</th>' +
+             'lines given.' if one_file else '') + '</p>' + xs.unverified_note(protos, 'types.html'))
+    heads = f'<table class="fields"><tr><th>Function</th><th>{esc(col)}</th>'
+    result = '<th>Result (arguments)</th>'
+    sections = [(heads + (result if sig else '') +
                  ('' if one_way else '<th>Found by, taken over by</th>') + '<th>Status</th><th>Line</th></tr>',
                  '</table>', rows)] if rows else []
     if rest:
-        sections.append((f'<h2>No HLE</h2><p>{esc(common)}.</p><ul class="cols">', '</ul>', rest))
+        start, end = (f'{heads}{result}<th>Line</th></tr>', '</table>') if none_sig else ('<ul class="cols">', '</ul>')
+        sections.append((f'<h2>No HLE</h2><p>{esc(common)}.</p>{start}', end, rest))
     P.write(rel, title, crumbs, head, sections)
 
 
@@ -690,7 +733,14 @@ def part_pages(P, key, title, col, what, hooks, reader):
     groups = collections.defaultdict(list)
     for h in hooks:
         groups[h.group].append(h)
-    rows, names = [], {}
+    protos = [h.proto for h in hooks if h.proto]
+    links, made = {}, xs.types_page(protos)
+    if made:
+        head, trs, (start, end), syms = made
+        name = f'{title}: types'
+        links = {y: f'{page}#{y}' for page, y in zip(
+            P.write(f'{key}/types', name, crumbs, f'<h1>{esc(name)}</h1>{head}', [(start, end, trs)]), syms)}
+    rows, names = [], {'index': None, 'types': None}
     for g in sorted(groups, key=lambda x: x.lower()):
         name = page_name(g)
         while name.lower() in names:
@@ -698,7 +748,7 @@ def part_pages(P, key, title, col, what, hooks, reader):
         names[name.lower()] = g
         items = groups[g]
         cs, c = counts(items)
-        group_page(P, f'{key}/{name}', f'{title}: {g}', crumbs, col, items)
+        group_page(P, f'{key}/{name}', f'{title}: {g}', crumbs, col, items, links)
         rows.append(f'<tr><td><a href="{name}.html">{esc(g)}</a></td><td>{len(items)}</td>' +
                     ''.join(f'<td>{n}</td>' for n in cs) + f'<td>{pct(c["body"], len(items)):.0f}%</td>'
                     f'<td>{bar(c, len(items))}</td></tr>')
@@ -716,8 +766,19 @@ def part_pages(P, key, title, col, what, hooks, reader):
             f'<h1>{esc(title)}</h1><p>{esc(what)}. {len(hooks)} hooks in {len(groups)} groups: ' +
             ', '.join(f'{n} {t}' for n, (_, t) in zip(cs, STATUS)) + f' ({pct(c["body"], len(hooks)):.1f}% '
             'implemented). The bar: <code>#</code> implemented, <code>+</code> stub, <code>~</code> todo, '
-            '<code>.</code> no HLE.</p>', sections)
-    return cs, c
+            '<code>.</code> no HLE.</p>' + said_types(protos, len(hooks), made) +
+            xs.unverified_note(protos, 'types.html'), sections)
+    return cs, c, dict(prototypes=len(protos), typed=sum(p.named for p in protos))
+
+
+def said_types(protos, n, made):
+    """the sentence of a system's index on its hooks' prototypes"""
+    if not protos:
+        return ''
+    named = sum(p.named for p in protos)
+    return (f'<p>{len(protos)} of the {n} have a prototype' +
+            (f', {named} of them with each type by its name (<a href="types.html">the types</a>)' if made else '') +
+            '; the other types are ABI classes: <code>u32</code>, <code>addr</code> (a guest address) ...</p>')
 
 
 class Site:
@@ -765,7 +826,7 @@ def build(site, xspe):
             wrappers |= getattr(reader, 'wrappers', set())
             if not hooks:
                 continue
-            cs, c = part_pages(P, key, title, col, what, hooks, reader)
+            cs, c, typed = part_pages(P, key, title, col, what, hooks, reader)
         except Exception as e:  # a part this can't read is a page saying so
             failed.append(key)
             print(f'gen-xspe-hooks: {key}: {type(e).__name__}: {e}', file=sys.stderr)
@@ -776,7 +837,7 @@ def build(site, xspe):
                         f'<td>{esc(what)}</td></tr>')
             continue
         n = sum(cs)
-        data[key] = dict(title=title, hooks=n, **{k: v for (k, _), v in zip(STATUS, cs)})
+        data[key] = dict(title=title, hooks=n, **typed, **{k: v for (k, _), v in zip(STATUS, cs)})
         rows.append(f'<tr><td><a href="{key}/">{esc(title)}</a></td><td>{n}</td>' +
                     ''.join(f'<td>{v}</td>' for v in cs) + f'<td>{pct(c["body"], n):.1f}%</td><td>{bar(c, n)}</td>'
                     f'<td>{esc(what)}</td></tr>')
@@ -789,8 +850,8 @@ def build(site, xspe):
                   if n not in READ and n not in wrappers and not n.startswith('define-'))
     tot = collections.Counter()
     for d in data.values():
-        tot.update({k: d[k] for k, _ in STATUS})
-    n = sum(tot.values())
+        tot.update({k: d[k] for k in [s for s, _ in STATUS] + ['prototypes', 'typed']})
+    n = sum(tot[k] for k, _ in STATUS)
     body = (f'<h1>{SECTION}</h1><p>The functions xspe\'s HLE takes over, by system: each declared once by a form of '
             'its platform (most in the grammar of <code>src/core/hook.lisp</code>: a prototype, how the site is found, '
             '<code>:via</code>, and taken over, <code>:install</code>; a syscall-like hook\'s <code>:selector</code>), '
@@ -798,7 +859,8 @@ def build(site, xspe):
             'body that answers one constant, a stub form, an export the dispatch answers; <b>todo</b>: known, no body '
             '(a -TODO form); <b>no HLE</b>: declared or in the system\'s table, answered by nothing. The bar: '
             '<code>#</code> implemented, <code>+</code> stub, <code>~</code> todo, <code>.</code> no HLE. '
-            f'{n} hooks, {tot["body"]} implemented ({pct(tot["body"], n):.1f}%). The counts are also in '
+            f'{n} hooks, {tot["body"]} implemented ({pct(tot["body"], n):.1f}%); {tot["prototypes"]} have a prototype, '
+            f'{tot["typed"]} with each type by its name. The counts are also in '
             '<a href="hooks.json">hooks.json</a>; how far each machine is otherwise: the '
             '<a href="../xspe-progress/">progress map</a>.</p>'
             '<table class="fields"><tr><th>System</th><th>Hooks</th>' + ''.join(f'<th>{t}</th>' for _, t in STATUS) +
@@ -814,7 +876,8 @@ def build(site, xspe):
         json.dump({'commit': site.commit, 'systems': data}, fh, indent=1, sort_keys=True)
         fh.write('\n')
     return (f'{n} hooks, {len(data)} systems, {tot["body"]} implemented ({pct(tot["body"], n):.1f}%), '
-            f'{tot["stub"]} stubs, {tot["todo"]} todo'), failed
+            f'{tot["stub"]} stubs, {tot["todo"]} todo; {tot["prototypes"]} prototypes, {tot["typed"]} with the '
+            'types\' names'), failed
 
 
 def main(argv):

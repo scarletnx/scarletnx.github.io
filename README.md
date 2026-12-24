@@ -93,13 +93,15 @@ fixture.
 `manual/xspe-hooks/` is xspe's HLE hooks, linked from the main page as *xspe hooks* and from the xspe models' page:
 what each system's HLE takes over and how far each is, read by `tools/gen-xspe-hooks.py` from the forms that declare
 them, most in the grammar of xspe's `src/core/hook.lisp`: the Switch's nn and NVN hooks (`DEFHOOK`) and SVCs, the PS1
-BIOS's functions (`DEFBIOS`, syscall-like: an entry and t1's number), the N64's libultra (`DEFULTRA`), the NIDs of
-the Vita, the PS4 and PS5 and the PS3 (with its lv2 syscalls), the PSP's, the Xbox kernel's and the Xbox Series'
-exports and the win32 DLLs'. A platform's wrapper macros are expanded as the Lisp expands them (`gen-xspe.py`'s
-evaluator), and a macro that declares hooks and that it doesn't read is listed. Each hook is implemented, a stub,
-todo or without HLE, as its form says; the index is the counts by system (and `hooks.json`), then a page per system
-and per group, up to 64 KB (`check-site.py`). `tests/check-xspe-hooks.sh` checks it on a fixture. The site's
-workflow makes it from xspe's `main`, or from a checkout:
+BIOS's functions (`DEFBIOS`, syscall-like: an entry and t1's number), the N64's libultra (`DEFULTRA`), the NIDs of the
+Vita, the PS4 and PS5 and the PS3 (with its lv2 syscalls), the PSP's, the Xbox kernel's and the Xbox Series' exports
+and the win32 DLLs'. A platform's wrapper macros are expanded as the Lisp expands them (`gen-xspe.py`'s evaluator),
+and a macro that declares hooks and that it doesn't read is listed. Each hook is implemented, a stub, todo or without
+HLE, as its form says, and shown with its prototype: the types by the names that the platform's own table gives them
+(NVN's and win32's, found by the shape of their forms), each linked to the system's page of types with the enums'
+values, else their ABI classes. A table that says it is unverified is shown so. The index is the counts by system (and
+`hooks.json`), then a page per system and per group, up to 64 KB (`check-site.py`). `tests/check-xspe-hooks.sh` checks
+it on a fixture. The site's workflow makes it from xspe's `main`, or from a checkout:
 
 ```sh
 python3 tools/gen-xspe-hooks.py ~/xspe _site/manual/xspe-hooks

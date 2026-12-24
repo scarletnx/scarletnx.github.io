@@ -21,11 +21,13 @@ FAILED the parts that could not be read: each is a page that says so, the others
     ABIs; xspe keeps no hos.svc, so gen-manual's parse_svcs has nothing to read) and the kernel's DEFSVC bodies.
   nn hooks (sys/horizon/nn/) and NVN (sys/nx/nvn/): src/os/horizon/nn/gen/hooks.lisp and src/sys/nx/nvn/hooks.lisp
     (DEFHOOK-DECL, DEFHOOK-STRUCT; xspe keeps tools/hookgen's output, not the .hook files, so parse_hookspec does
-    not apply), by family, each C++ symbol demangled by gen-manual.py's demangler, with its DEFHOOK body. A family
-    whose symbols are NVN's C functions (nvn...) is NVN's.
+    not apply), by family, each C++ symbol demangled by gen-manual.py's demangler, with its DEFHOOK body and its
+    prototype, NVN's types by name (types.html: DEFNVN-TYPE's). A family whose symbols are NVN's C functions (nvn...)
+    is NVN's.
   NIDs: the PS3's PRX functions and lv2 syscalls (DEFHLE, DEFHLE-TODO, DEFLV2, DEFLV2-TODO under src/sys/ps3; a NID
-    is SHA-1 of the name and src/sys/ps3/lv2/nid.lisp's suffix, as COMPUTE-NID), the Vita's (src/sys/vita/gen/nid.lisp
-    and nidmore.lisp's DEFVNID table, src/sys/vita/hle's DEFVHLE forms), the PS4's shared Orbis HLE (src/os/orbis/hle
+    is SHA-1 of the name and src/sys/ps3/lv2/nid.lisp's suffix, as COMPUTE-NID; a DEFLV2 by name has its number in
+    src/os/lv2's DEFSVC-DECL), the Vita's (src/sys/vita/gen/nid.lisp and nidmore.lisp's DEFVNID table,
+    src/sys/vita/hle's DEFVHLE forms), the PS4's shared Orbis HLE (src/os/orbis/hle
     and src/sys/ps4/hle DEFHLE, their NIDs as src/os/orbis/nid.lisp computes them), the PS5's own (DEFHLE or legacy DEFPS5HLE), the
     PSP's (DEFPHLE) and the Xbox kernel's exports by ordinal (src/sys/xbox/kernel/gen/exports.lisp, DEFKERNEL,
     DEFKDATA). A function's status is what its definition says: a body; a body that is one value (it answers that);
@@ -36,6 +38,7 @@ The wrappers that expand to those forms are read as their macros write them: the
 DEFPTHREAD-OK, DEFATTR-SET and DEFATTR-GET, the Vita's DEFVHLE-ANSWER and DEFVHLE-MP4-UNNAMED.
 Pages are plain HTML with manual.css, no script, at most 64 KB (split into NAME-2.html ...).
 """
+import collections
 import hashlib
 import html
 import importlib.util
@@ -172,7 +175,7 @@ class Part:
 
     def write(self, name, title, head, blocks, wrap=('', ''), crumbs=None):
         """NAME.html (NAME-2.html ...): HEAD then BLOCKS, each page under PAGE_MAX; WRAP each page's blocks
-        (a table's start and end)"""
+        (a table's start and end) -> each block's page"""
         crumbs = self.crumbs() if crumbs is None else crumbs
         pages, cur, size = [], [], len(head.encode())
         for b in blocks:
@@ -192,6 +195,8 @@ class Part:
             body = (head if k == 0 else f'<h1>{esc(title)} ({k + 1})</h1>') + nav + (
                 wrap[0] + '\n'.join(chunk) + wrap[1] if chunk else '') + nav
             self.site.page(f'sys/{self.key}/{rel}', title, crumbs, body)
+        base = name.rsplit('/', 1)[-1]
+        return [f'{base}.html' if k == 0 else f'{base}-{k + 1}.html' for k, c in enumerate(pages) for _ in c]
 
 
 def table(head, rows):
@@ -201,6 +206,132 @@ def table(head, rows):
 
 def page_name(text):
     return re.sub(r'[^A-Za-z0-9_.-]+', '_', text).strip('_') or 'x'
+
+
+# ---- prototypes and the types they name -------------------------------------------------------------------
+#
+# A declaration's :ret and :args give each value's ABI class (src/core/hook.lisp: :u32, :addr ...). A platform may
+# also name the types: :X-ret SYMBOL and :X-args (SYMBOL ...), and a table that says what each symbol is, a form
+# (DEF<Y>-TYPE SYMBOL :hook CLASS :kind KIND :c "SPELLING" [:pointers N] [:values (("NAME" VALUE) ...)]). NVN's and
+# win32's are such; X, Y and the symbols are read from the sources, so the next platform's need nothing here.
+
+Type = collections.namedtuple('Type', 'sym c kind hook values table')
+Table = collections.namedtuple('Table', 'rel note types')  # NOTE: the UNVERIFIED paragraph of its file's head, or ''
+# a prototype: RET and each of ARGS ((type, name) ...) a Type or an ABI class's text; NAMED when every one is a Type;
+# MISSING what its declaration names and no table has
+Proto = collections.namedtuple('Proto', 'ret args variadic named missing')
+
+
+def unverified(text):
+    """the paragraph of a file's head comment that starts with UNVERIFIED, or ''"""
+    head = re.match(r'(?:;[^\n]*\n)*', text)[0]
+    for para in re.split(r'(?m)^;+[ \t]*\n', head):
+        para = ' '.join(re.sub(r'(?m)^;+[ \t]*', '', para).split())
+        if para.startswith('UNVERIFIED'):
+            return para
+    return ''
+
+
+def types_of(root, *owners):
+    """{symbol: Type} of the type tables among OWNERS' files, found by the shape of their forms"""
+    src, out = index(root), {}
+    heads = [h for h in src.heads if re.fullmatch(r'def[\w-]+-type', h)]
+    for rel in sorted({r for o in owners for r in src.files(o, *heads)}):
+        s = Src.get(root, rel)
+        table = Table(rel, unverified(s.text), [])
+        for f, _, _ in s.forms:
+            if gx.head(f) not in heads or len(f) < 3 or not isinstance(f[1], gx.Sym):
+                continue
+            k = kw(f, 2)
+            if not isinstance(k.get(':c'), gx.Str):
+                continue
+            c, n = str(k[':c']), k.get(':pointers') or 0
+            values = [(str(v[0]), v[1]) for v in k.get(':values') or []]
+            hook = k.get(':hook')
+            # :c is the whole spelling (NVN's) or the words before the stars that :pointers counts (win32's)
+            t = out[str(f[1]).lower()] = Type(
+                str(f[1]).lower(), c + '*' * max(0, n - c.count('*')), str(k.get(':kind', '')).lstrip(':'),
+                '' if str(hook).lower() in ('none', 'nil') else str(hook).lstrip(':'), values, table)
+            table.types.append(t)
+    return out
+
+
+def abi_class(t):
+    """an ABI class or a type a declaration spells itself, as text: :u32, u32, "Result", (out u64)"""
+    return ' '.join(abi_class(x) for x in t) if isinstance(t, list) else str(t).lstrip(':')
+
+
+def proto_of(plist, types=None):
+    """the Proto that a declaration's PLIST ({':key': value}) gives with TYPES (types_of's), or None without one"""
+    if plist.get(':ret') is None:
+        return None
+    types = types or {}
+    args = plist[':args'] if isinstance(plist.get(':args'), list) else []
+    ret, classes = abi_class(plist[':ret']), [abi_class(a[1]) for a in args]
+    names = [str(a[0]).replace('-', '_') for a in args]
+    variadic = plist.get(':variadic') not in (None, 0, gx.Sym('nil'))
+    x = next((m[1] for m in (re.fullmatch(r':(.+)-args', k) for k in plist) if m and f':{m[1]}-ret' in plist), None)
+    if x is None:
+        return Proto(ret, list(zip(classes, names)), variadic, False, ())
+    syms = plist[f':{x}-args'] if isinstance(plist[f':{x}-args'], list) else []
+    if len(syms) != len(args):
+        return Proto(ret, list(zip(classes, names)), variadic, False,
+                     (f':{x}-args of {len(syms)} types for {len(args)} arguments',))
+    syms = [plist[f':{x}-ret']] + syms
+    got = [types.get(str(y).lower()) for y in syms]
+    return Proto(got[0] or ret, list(zip([g or c for g, c in zip(got[1:], classes)], names)), variadic, all(got),
+                 tuple(str(y).lower() for y, g in zip(syms, got) if not g))
+
+
+def proto_html(p, links=None):
+    """P as C writes it, the function's name left out: RESULT (TYPE NAME, ...); LINKS {symbol: href} its types'"""
+    def one(t):
+        if not isinstance(t, Type):
+            return esc(t)
+        href = (links or {}).get(t.sym)
+        return f'<a href="{esc(href)}">{esc(t.c)}</a>' if href and t.hook != 'void' else esc(t.c)
+    args = [f'{one(t)} {esc(n)}' for t, n in p.args] + (['...'] if p.variadic else [])
+    return f'<code>{one(p.ret)} ({", ".join(args)})</code>'
+
+
+def tables_of(protos):
+    """the type tables that PROTOS' types are of"""
+    got = {t.table.rel: t.table for p in protos if p for t in [p.ret] + [a[0] for a in p.args] if isinstance(t, Type)}
+    return [got[rel] for rel in sorted(got)]
+
+
+def types_page(protos):
+    """(head, rows, (start, end), symbols) of the page of the types of PROTOS' tables: a row for each, its id the
+    symbol, the enums with values first; None when PROTOS name none"""
+    missing = collections.Counter(m for p in protos if p for m in p.missing)
+    tables = tables_of(protos)
+    if not tables and not missing:
+        return None
+    types = sorted((t for table in tables for t in table.types),
+                   key=lambda t: (not t.values, t.c.lower().replace('const ', ''), t.sym))
+    nv = sum(1 for t in types if t.values)
+    rows = []
+    for t in types:
+        vals = '<ul class="cols">' + ''.join(
+            f'<li><code>{esc(n)}</code> {f"0x{v:X}" if isinstance(v, int) and v >= 0 else esc(text_of(v))}</li>'
+            for n, v in t.values) + '</ul>' if t.values else ''
+        rows.append(f'<tr id="{esc(t.sym)}"><td><code>{esc(t.c)}</code></td><td>{esc(t.kind)}</td>'
+                    f'<td>{esc(t.hook) or "not known"}</td>{f"<td>{vals}</td>" if nv else ""}</tr>')
+    head = (f'<p>{len(types)} types' + (f', {nv} of them enums with their values' if nv else '') +
+            ''.join(f', from <code>src/{esc(t.rel)}</code>' for t in tables) +
+            '. Passed as: the ABI class of <code>src/core/hook.lisp</code> (<code>addr</code> a guest address).</p>' +
+            ''.join(f'<p><b>{esc(t.note)}</b></p>' for t in tables if t.note))
+    if missing:
+        head += ('<p>Named by a prototype and in no table, so shown by their ABI class: ' + ', '.join(
+            f'<code>{esc(m)}</code> ({n})' for m, n in sorted(missing.items())) + '.</p>')
+    return head, rows, ('<table class="fields"><tr><th>Type</th><th>Kind</th><th>Passed as</th>' +
+                        ('<th>Values</th></tr>' if nv else '</tr>'), '</table>'), [t.sym for t in types]
+
+
+def unverified_note(protos, href):
+    """the line of a page whose PROTOS name types of a table that says it is unverified"""
+    return (f'<p><b>Unverified</b>: the types\' names and values (<a href="{href}">what was checked</a>).</p>'
+            if any(t.note for t in tables_of(protos)) else '')
 
 
 # ---- Horizon IPC ------------------------------------------------------------------------------------------
@@ -585,6 +716,7 @@ def hooks_part(p, nvn):
     if got is None:
         return None
     decls, structs, bodies = got
+    types = types_of(p.root, 'horizon', 'nx', 'ounce')
     fams = {}
     for f, rel, line in decls:
         package = index(p.root).packages[rel]
@@ -592,13 +724,21 @@ def hooks_part(p, nvn):
         if is_nvn != nvn:
             continue
         k = kw(f, 2)
-        fams.setdefault(str(k.get(':family', '?')).lower(), []).append((f, k, rel, line))
+        fams.setdefault(str(k.get(':family', '?')).lower(), []).append((f, k, rel, line, proto_of(k, types)))
     if not fams:
         return None
+    protos = [i[4] for items in fams.values() for i in items]
+    links, tail, made = {}, '', types_page(protos)
+    if made:
+        head, trs, wrap, syms = made
+        title = f'{p.title}: types'
+        links = dict(zip(syms, (f'{page}#{y}' for page, y in zip(
+            p.write('types', title, f'<h1>{esc(title)}</h1>{head}', trs, wrap), syms))))
+        tail = ' <a href="types.html">The types</a> they name.'
     rows, total = [], 0
     for fam, items in sorted(fams.items()):
         blocks, nb = [], 0
-        for f, k, rel, line in items:
+        for f, k, rel, line, pr in items:
             sym = str(f[1])
             dm = gm.demangle(sym)
             handler = str(k.get(':handler', '')).lower()
@@ -606,7 +746,6 @@ def hooks_part(p, nvn):
             nb += bool(b)
             ver = ('all versions' if str(k.get(':key')).lower() == ':any' else
                    f'{str(k.get(":key")).lstrip(":")} 0x{k.get(":lo", 0):06X} to 0x{k.get(":hi", 0):06X}')
-            args = ', '.join(f'{esc(a[0])} {esc(str(a[1]).lstrip(":"))}' for a in (k.get(':args') or []))
             lay = ''.join(
                 f'<br>layout {esc(l[0])} {l[1]}: ' + ', '.join(
                     f'{esc(x[0])} {esc(str(x[1]).lstrip(":"))} +0x{x[2]:X}' for sf, *_ in structs.get(str(l[0]).lower(), [])
@@ -616,7 +755,7 @@ def hooks_part(p, nvn):
                 ['check'] if k.get(':check') not in (None, gx.Sym('nil')) and str(k.get(':check')).lower() != 'nil' else [])
             name = f'<code>{esc(dm)}</code><br><small><code>{esc(sym)}</code></small>' if dm else f'<code>{esc(sym)}</code>'
             blocks.append(f'<tr><td>{name} {p.link(rel, line, "decl")}</td>'
-                          f'<td>{esc(str(k.get(":ret", "")).lstrip(":"))} ({args}){lay}</td>'
+                          f'<td>{proto_html(pr, links) if pr else "not declared"}{lay}</td>'
                           f'<td><code>{esc(handler)}</code> ' + (p.link(*b, 'body') if b else 'no body') +
                           f'</td><td>{esc(ver)}{"; " + esc(" ".join(flags)) if flags else ""}</td></tr>')
         total += len(items)
@@ -624,13 +763,15 @@ def hooks_part(p, nvn):
              '<th>Versions</th></tr>')
         p.write(page_name(fam), f'{p.title}: {fam}',
                 f'<h1>{esc(p.title)}: {esc(fam)}</h1><p>{len(items)} hooks, {nb} with a body (DEFHOOK). '
-                'Arguments are read as AAPCS64 passes them (src/os/horizon/nn/hook.lisp).</p>', blocks, (h, '</table>'))
+                'Arguments are read as AAPCS64 passes them (src/os/horizon/nn/hook.lisp).</p>' +
+                unverified_note([i[4] for i in items], 'types.html'), blocks, (h, '</table>'))
         rows.append([f'<a href="{page_name(fam)}.html">{esc(fam)}</a>', len(items), nb])
     h, r, t = table(['Family', 'Hooks', 'With a body'], rows)
     what = ('NVN\'s functions that xspe hooks: the families of nvn.hook' if nvn else
             'The nn SDK functions that xspe hooks')
     p.write('index', p.title, f'<h1>{esc(p.title)}</h1><p>{what}, from the hook declarations. '
-            f'{total} hooks; a C++ symbol is shown demangled.</p>' + h + ''.join(r) + t, [])
+            f'{total} hooks; a C++ symbol is shown demangled.{tail}</p>' + unverified_note(protos, 'types.html') +
+            h + ''.join(r) + t, [])
     return total, ('NVN\'s hooked functions by family' if nvn else 'the nn SDK\'s hooked functions by family')
 
 
@@ -677,6 +818,20 @@ def opts_body(body):
     return opts, body
 
 
+def lv2_parts(root, f):
+    """a DEFLV2's number, name, {':ret', ':args'} and body: its own, (deflv2 NUMBER "name" ((arg type) ...) [(:returns
+    type)] body...), or those of the DEFSVC-DECL of the name, (deflv2 "name" body...), as src/sys/ps3/lv2/abi.lisp's
+    LV2-PARTS"""
+    if not isinstance(f[1], gx.Str):
+        opts, body = opts_body(f[4:])
+        return f[1], str(f[2]), {':ret': opts.get(':returns', 's32'), ':args': f[3]}, body
+    for rel in index(root).files('lv2', 'defsvc-decl'):
+        for d, _, _ in Src.get(root, rel).forms:
+            if gx.head(d) == 'defsvc-decl' and str(d[3]) == str(f[1]):
+                return d[1], str(f[1]), kw(d, 4), f[2:]
+    raise ValueError(f'DEFLV2 {f[1]}: no DEFSVC-DECL of os.lv2 has the name')
+
+
 def ps3_nids(p):
     root = p.root
     if not index(root).find('ps3', '*nid-suffix*'):
@@ -699,9 +854,9 @@ def ps3_nids(p):
                                                              p.link(s.rel, s.line_of(start, end, f'"{name}"'))],
                                                         ('todo', 'todo: known, no body (DEFHLE-TODO)'))
         elif h == 'deflv2':
-            opts, body = opts_body(f[4:])
+            number, name, _, body = lv2_parts(root, f)
             st = body_status(body)
-            sys_rows[f[1]] = [str(f[1]), f'<code>{esc(f[2])}</code>', p.link(s.rel, s.line(start)),
+            sys_rows[number] = [str(number), f'<code>{esc(name)}</code>', p.link(s.rel, s.line(start)),
                               st[1] if st[0] == 'stub' else 'implemented']
         elif h == 'deflv2-todo':
             for e in f[1:]:

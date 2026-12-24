@@ -60,7 +60,19 @@ cat > "$s/ps3/lv2/prx.lisp" <<'EOF'
 (defhle "sysPrxForUser" "sys_time_get_system_time" () (:returns u64) 0)
 (defhle-todo "sysPrxForUser" "_sys_strcat" (#x12345678 "unnamed"))
 (deflv2 1 "sys_process_getpid" () 1)
+(deflv2 "sys_fs_read" ; fd nread
+  (fs-read fd nread))
 (deflv2-todo (3 "sys_process_exit3"))
+EOF
+mkdir -p "$s/../os/lv2" "$s/nx/nvn"
+printf '(in-package :os.lv2)\n(defsvc-decl 802 sys-fs-read "sys_fs_read" :ret s32 :args ((fd u32) (nread (out u64))))\n' \
+    > "$s/../os/lv2/svc.lisp"
+cat > "$s/nx/nvn/hooks.lisp" <<'EOF'
+;;;; UNVERIFIED: as they stand
+(in-package :sys.nx.nvn)
+(defnvn-type nvn-stage :hook :i32 :kind :enum :c "NVNshaderStage" :values (("VERTEX" #x0)))
+(defhook-decl "nvnBind" :family cmd :handler bind :ret :void :args ((stage :i32)) :nvn-ret nvn-void
+  :nvn-args (nvn-stage) :key :any)
 EOF
 printf 'interface snx::ctr::srv is srv: {\n    [1] RegisterClient(pid process);\n}\n' > "$s/ctr/service/srv.swipc"
 printf '(defctr-service "snx::ctr::srv" register-client\n' > "$s/ctr/service/bad.lisp"
@@ -95,12 +107,19 @@ grep -q 'X0 / R0, R1' "$out/horizon/svc/index.html" || fail "the SVC's registers
 grep -q 'thread.lisp:1' "$out/horizon/svc/index.html" || fail "the SVC's body isn't linked"
 grep -q 'nn::os::SleepThread(nn::TimeSpan)' "$out/horizon/nn/os-sync.html" || fail "the hook isn't demangled"
 grep -q 'os.lisp#L1">body' "$out/horizon/nn/os-sync.html" || fail "the hook's body isn't linked"
+grep -q '<code>void (i64 ns)</code>' "$out/horizon/nn/os-sync.html" || fail "the hook has no prototype"
+nvn="$out/nx/nvn"
+grep -q '<code>void (<a href="types.html#nvn-stage">NVNshaderStage</a> stage)</code>' "$nvn/cmd.html" ||
+    fail "NVN's types aren't by name"
+grep -q '<li><code>VERTEX</code> 0x0</li>' "$nvn/types.html" || fail "an enum's values aren't shown"
+for p in index cmd; do grep -q '<b>Unverified</b>' "$nvn/$p.html" || fail "NVN's $p page doesn't say unverified"; done
 nid="$out/ps3/nid/sysPrxForUser.html"
 grep -q '<td>0x744680A2</td><td><code>sys_initialize_tls</code>' "$nid" || fail "sys_initialize_tls's NID isn't COMPUTE-NID's"
 grep -q '<td>0x12345678</td><td><code>unnamed</code>' "$nid" || fail "a todo's own NID isn't kept"
 grep -q 'sys_time_get_system_time.*answers 0' "$nid" || fail "a one-value body isn't a stub"
 grep -q 'todo: known, no body' "$nid" || fail "no todo"
 grep -q '<td>3</td><td><code>sys_process_exit3</code>' "$out/ps3/nid/lv2.html" || fail "no lv2 syscall 3"
+grep -q '<td>802</td><td><code>sys_fs_read</code>' "$out/ps3/nid/lv2.html" || fail "a DEFLV2 by name has no number"
 cp tools/manual/manual.css "$tmp/site/manual/" 2>/dev/null
 python3 tools/check-site.py "$tmp/site" > "$tmp/check" || { cat "$tmp/check"; fail "check-site.py fails the pages"; }
 # valid 3DS defctr-command (prototype) and defctr-raw-command forms
