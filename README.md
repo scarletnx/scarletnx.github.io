@@ -107,6 +107,23 @@ it on a fixture. The site's workflow makes it from xspe's `main`, or from a chec
 python3 tools/gen-xspe-hooks.py ~/xspe _site/manual/xspe-hooks
 ```
 
+`manual/xspe-machines/` is what xspe's sources declare of each machine's hardware, linked from the main page as *xspe
+machines*: `tools/gen-xspe-machines.py` reads the forms that the code is made of, by the manuals at the head of the
+files that define them. A machine's page (its folder in `src/sys/`) and a shared chip's (`src/dev/`) show the address
+maps (`DEFBUSMAP`: address, size, what lies there, when, and who answers each address), the devices' registers
+(`DEFDEVICE`, `DEFDEVREG`: offset, access, reset, fields, what a written 1 does), the commands of cards and units
+(`DEFCOMMANDS`), the sound chips, their voices and the mix (`DEFSOUNDCHIP`, `DEFVOICE`, `DEFFM`,
+`DEFINE-MACHINE-SOUND`), the pictures (`DEFLAYERS`), the units (`DEFUNIT`) and the address spaces (`DEFSPACE`). A
+folder's wrapper macros are expanded. Nothing is dropped without a word: a word of a form that the tool doesn't know
+stands on the page as the source has it, marked, and is named on stderr (a warning of the workflow's run); a macro that
+can't be expanded is listed with the reason; each page names what else its folder declares, and the index the forms of
+`src/core` and `src/lib` that no page shows. Nothing is pinned: a machine is there from the first build after its form is
+on xspe's `main`, and one that has none yet is listed as such. `tests/check-xspe-machines.sh` checks it on a fixture.
+
+```sh
+python3 tools/gen-xspe-machines.py ~/xspe _site/manual/xspe-machines
+```
+
 `manual/xspe-progress/` is xspe's progress tracker, linked from the main page and the xspe models' page: how far
 xspe is across every architectural layer, measured live from an xspe tree by `tools/gen-progress.py` and its modules
 in `tools/progress/` (Python 3 stdlib only):

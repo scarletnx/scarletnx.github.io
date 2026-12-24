@@ -7,8 +7,8 @@
 # the dev notes (tools/gen-notes.py, from dd/) in manual/dd/, on the main page's line of them, and the xspe models
 # (tools/gen-xspe.py, from an xspe checkout, XSPE, ./xspe when not named) in manual/xspe/, xspe's progress map
 # (tools/gen-progress.py, from the same checkout; its history kept in XSPE_PROGRESS_HISTORY when set) in
-# manual/xspe-progress/, and xspe's HLE hooks (tools/gen-xspe-hooks.py, from the same checkout) in
-# manual/xspe-hooks/.
+# manual/xspe-progress/, xspe's HLE hooks (tools/gen-xspe-hooks.py, from the same checkout) in manual/xspe-hooks/,
+# and xspe's machines (tools/gen-xspe-machines.py, from the same checkout) in manual/xspe-machines/.
 # Then tools/check-site.py checks every page of it. Nothing it makes is committed: .github/workflows/site.yml runs
 # it and deploys OUT.
 #
@@ -57,6 +57,8 @@ fi
 ran tools/gen-progress.py $? manual/xspe-progress
 python3 tools/gen-xspe-hooks.py "$xspe" "$out/manual/xspe-hooks"
 ran tools/gen-xspe-hooks.py $? manual/xspe-hooks
+python3 tools/gen-xspe-machines.py "$xspe" "$out/manual/xspe-machines"
+ran tools/gen-xspe-machines.py $? manual/xspe-machines
 
 # what the main page links to that nothing made
 for part in $(grep -o 'href="manual/[^"]*/"' index.html | sed 's/^href="//; s|/"$||' | sort -u); do

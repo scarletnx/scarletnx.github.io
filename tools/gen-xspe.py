@@ -87,6 +87,11 @@ class Str(str):
     pass
 
 
+class Radix(int):
+    """a number written #x, #b or #o: SAID is how"""
+    said = ''
+
+
 DELIM = set('()";\'`,') | set(' \t\r\n')
 DOT = Sym('.')
 
@@ -197,9 +202,11 @@ def read_forms(text):
                 return form()
             if d in 'xXbBoO':
                 pos += 2
-                tok = atom()
-                base = {'x': 16, 'b': 2, 'o': 8}[d.lower()]
-                return int(str(tok), base) if not isinstance(tok, int) else int(str(tok), base)
+                start = pos
+                atom()
+                v = Radix(int(text[start:pos], {'x': 16, 'b': 2, 'o': 8}[d.lower()]))
+                v.said = f'#{d}{text[start:pos]}'
+                return v
         return atom()
 
     while True:
@@ -3267,7 +3274,8 @@ def main(argv):
             f'from its specification, in its own package; these are those models, each '
             f'definition with its encoding and its Lisp. How far each is, and each machine: the '
             f'<a href="../xspe-progress/">progress map</a>; what each system\'s HLE hooks: the '
-            f'<a href="../xspe-hooks/">hooks</a>.</p>\n'
+            f'<a href="../xspe-hooks/">hooks</a>; what each machine\'s hardware is, its address maps and '
+            f'registers: the <a href="../xspe-machines/">machines</a>.</p>\n'
             f'<p>Definitions: the forms of the sources, by instruction (a macro\'s expansion counted by what it '
             f'defines). Encodings: those with an encoding diagram, here or in their generated table. Table entries: '
             f'the rows of the generated tables (gen/). Not read: shown with their Lisp alone, each model\'s page says '
