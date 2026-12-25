@@ -96,8 +96,8 @@ cat > "$isa/i915/gen/cmds.lisp" <<'EOF'
   ("Command Type" 29 31 "uint" :default 0))
 EOF
 mkdir -p "$tmp/xspe/src/lib/libc" "$tmp/xspe/tools/xcc/src" "$tmp/xspe/tools/xcc/rust" "$tmp/xspe/tools/xcc/cxx"
-printf ';;;; string.lisp - <string.h>\n(deflibc memcpy () nil)\n' > "$tmp/xspe/src/lib/libc/string.lisp"
-printf ';;;; stdio.lisp - <stdio.h>\n(defcfun fopen () nil)\n' > "$tmp/xspe/src/lib/libc/stdio.lisp"
+printf ';;;; string.lisp - <string.h>\n(deflibc "memcpy" () nil)\n' > "$tmp/xspe/src/lib/libc/string.lisp"
+printf ';;;; stdio.lisp - <stdio.h>\n(defcfun "fopen" () nil)\n' > "$tmp/xspe/src/lib/libc/stdio.lisp"
 printf '(in-package :xcc)\n' > "$tmp/xspe/tools/xcc/src/ir.lisp"
 printf '(in-package :xcc)\n' > "$tmp/xspe/tools/xcc/src/cgram.lisp"
 printf '(in-package :xcc)\n' > "$tmp/xspe/tools/xcc/src/rsfront.lisp"
@@ -114,6 +114,7 @@ grep -q 'href="demo/">demo</a>' "$out/index.html" || fail "the index doesn't lis
 grep -q 'href="libc/">Built-in C library' "$out/index.html" || fail "the index doesn't list src/lib/libc"
 grep -q 'xcc: Rust front end' "$out/index.html" && grep -q 'xcc: C++23 front end' "$out/index.html" || fail "the index doesn't list Rust and C++23 front ends"
 [ -f "$out/libc/index.html" ] && grep -q '<code>memcpy</code>' "$out/libc/index.html" && grep -q '<code>fopen</code>' "$out/libc/index.html" || fail "libc/index.html missing functions"
+grep -q '&quot;memcpy&quot;' "$out/libc/index.html" && fail "libc/index.html kept quotes around function name"
 grep -q '<h2 id="files">Files</h2>' "$out/demo/index.html" || fail "the README isn't on demo's page"
 page="$out/demo/demo.html"
 [ -f "$page" ] || fail "no demo.html"

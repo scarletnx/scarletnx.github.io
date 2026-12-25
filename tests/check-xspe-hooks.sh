@@ -179,17 +179,21 @@ mkdir -p "$t/os/ps1/bios"
 cat > "$t/os/ps1/svc.lisp" <<'EOF'
 (in-package :os.ps1)
 (defsvc-decl #x001 sys-enter-critical-section "EnterCriticalSection" :ret :u32 :args ())
+(defsvc-decl #x002 sys-exit-critical-section "ExitCriticalSection" :ret :void :args ())
 (defsvc-decl #xA00 a-open "open" :ret :u32 :args ((a0 :u32) (a1 :u32)))
 (defsvc-decl #xA01 a-lseek "lseek" :ret :u32 :args ((a0 :u32) (a1 :u32) (a2 :u32)))
+(defsvc-decl #xA06 a-exit "exit" :ret :void :args ((a0 :u32)))
+(defsvc-decl #xA3A a-exit-2 "exit" :ret :void :args ((a0 :u32)))
 EOF
 cat > "$t/os/ps1/bios/calls.lisp" <<'EOF'
 (in-package :os.ps1)
 (defbios :a "open" (ret (bios-open a0 a1)))
+(defbios :a "exit" (ret-void))
 (defps1-sc "EnterCriticalSection" (ret 1))
 EOF
 python3 tools/gen-xspe-hooks.py "$tmp/typed" "$tmp/site3/manual/xspe-hooks" > "$tmp/log3" 2>&1 ||
     { cat "$tmp/log3"; fail "typed declarations"; }
-grep -q '; 13 prototypes, 2 with the types. names$' "$tmp/log3" || { cat "$tmp/log3"; fail "not 13 prototypes, 2 typed"; }
+grep -q '; 16 prototypes, 2 with the types. names$' "$tmp/log3" || { cat "$tmp/log3"; fail "not 16 prototypes, 2 typed"; }
 o="$tmp/site3/manual/xspe-hooks"
 n="$o/horizon-nvn"
 grep -q '<code><a[^>]*>' "$n/cmd.html" && fail "void is linked"
@@ -219,10 +223,14 @@ grep -q 'XMemFree</code></td><td>7</td><td><code>void (addr address)</code></td>
     fail "an Xbox Series hook hasn't the export table's prototype"
 grep -q 'open</code></td><td>A0h t1=0x00</td><td><code>u32 (u32 a0, u32 a1)</code></td><td>implemented' "$o/ps1-bios/A0h.html" ||
     fail "a modern DEFBIOS by name isn't its svc.lisp declaration's number and prototype"
+grep -q 'exit</code></td><td>A0h t1=0x06' "$o/ps1-bios/A0h.html" && grep -q 'exit</code></td><td>A0h t1=0x3A' "$o/ps1-bios/A0h.html" ||
+    fail "duplicate PS1 (table, name) vectors weren't both emitted"
 grep -q 'lseek</code></td><td>A0h t1=0x01</td><td><code>u32 (u32 a0, u32 a1, u32 a2)</code>' "$o/ps1-bios/A0h.html" ||
     fail "an unimplemented PS1 svc.lisp entry isn't listed under No HLE"
 grep -q 'EnterCriticalSection</code></td><td>SYS r4=0x01</td><td><code>u32 ()</code></td><td>stub: answers 1' "$o/ps1-bios/SYS.html" ||
     fail "DEFPS1-SC isn't read"
+grep -q 'in svc.lisp, no DEFPS1-SC' "$o/ps1-bios/SYS.html" ||
+    fail "an unimplemented SYS entry doesn't say no DEFPS1-SC"
 python3 tools/check-site.py "$tmp/site3" > "$tmp/check3" || { cat "$tmp/check3"; fail "check-site.py fails the typed pages"; }
 python3 - "$o" <<'EOF' || fail "a link to a type goes nowhere"
 import glob, re, sys

@@ -29,13 +29,13 @@ def _cpuhost_entries(tree, isa_dirs):
         if not tree.exists(rel):
             continue
         txt = tree.text(rel)
-        m_names = re.search(r'\bset\s*\(\s*XSPE_CPU_HOST_NAMES\s+([^)]+)\)', txt)
+        m_names = re.search(r'(?m)^\s*set\s*\(\s*XSPE_CPU_HOST_NAMES\s+([^)]+)\)', txt)
         names = m_names.group(1).split() if m_names else [d]
         for h in names:
             if h in seen:
                 continue
             seen.add(h)
-            m_fam = re.search(r'\bset\s*\(\s*XSPE_CPU_HOST_REC_FAMILY_%s\s+([^\s)]+)' % re.escape(h), txt)
+            m_fam = re.search(r'(?m)^\s*set\s*\(\s*XSPE_CPU_HOST_REC_FAMILY_%s\s+([^\s)]+)' % re.escape(h), txt)
             fam = m_fam.group(1).strip('"') if m_fam else h
             entries.append((h, fam))
     return entries
@@ -96,7 +96,7 @@ def rec_pairs_by_host(tree):
                             or tree.exists('src/isa/arm/%s/package.lisp' % rg)):
                         auto_guests.add(rg)
             no_host = {}
-            for m in re.finditer(r'\bset\s*\(\s*XSPE_REC_NO_HOST_([a-z0-9]+)\s+([^)]+)\)', rp):
+            for m in re.finditer(r'(?m)^\s*set\s*\(\s*XSPE_REC_NO_HOST_([a-z0-9]+)\s+([^)]+)\)', rp):
                 no_host[m.group(1)] = set(m.group(2).split())
             host_entries = list(_cpuhost_entries(tree, tree.sources.isas))
             if tree.exists('src/isel/i386.lisp') and not any(h == 'i386' for h, _ in host_entries):

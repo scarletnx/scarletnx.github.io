@@ -282,7 +282,7 @@ def horizon_svc(root, core):
 
 
 def ps1_bios(root, core):
-    decls = {}  # (table, name) -> (num, plist, rel, line)
+    decls = {}  # (table, name) -> [(num, plist, rel, line), ...]
     for rel in xs.index(root).files('ps1', 'defsvc-decl'):
         s = xs.Src.get(root, rel)
         for d, start, _ in s.forms:
@@ -290,7 +290,7 @@ def ps1_bios(root, core):
                 num = d[1]
                 tbl = {0xA: 'a', 0xB: 'b', 0xC: 'c', 0x0: 'sys'}.get(num >> 8)
                 if tbl:
-                    decls[(tbl, str(d[3]))] = (num & 0xFF, split(d[4:])[0], rel, s.line(start))
+                    decls.setdefault((tbl, str(d[3])), []).append((num & 0xFF, split(d[4:])[0], rel, s.line(start)))
 
     seen_decls = set()
 
@@ -313,44 +313,49 @@ def ps1_bios(root, core):
         st = status_of(body) or ('none', 'no body')
         out = []
         for nm in names:
-            info = decls.get((table, nm))
-            if info:
-                num, dplist, _, _ = info
-                seen_decls.add((table, nm))
-                key = f'{entry} t1=0x{num:02X}'
-                merged = {**dplist, **plist}
+            infos = decls.get((table, nm))
+            if infos:
+                for num, dplist, _, _ in infos:
+                    seen_decls.add((table, nm, num))
+                    merged = {**dplist, **plist}
+                    out.append(Hook(entry, f'<code>{esc(nm)}</code>', f'{entry} t1=0x{num:02X}', st[0], st[1],
+                                    s.rel, s.line(start),
+                                    'address (t1), ' + low(merged.get(':install', ':thunk')).lstrip(':'),
+                                    xs.proto_of(merged)))
             else:
-                key = f'{entry} t1=?'
-                merged = plist
-            out.append(Hook(entry, f'<code>{esc(nm)}</code>', key, st[0], st[1], s.rel, s.line(start),
-                            'address (t1), ' + low(merged.get(':install', ':thunk')).lstrip(':'), xs.proto_of(merged)))
+                out.append(Hook(entry, f'<code>{esc(nm)}</code>', f'{entry} t1=?', st[0], st[1], s.rel, s.line(start),
+                                'address (t1), ' + low(plist.get(':install', ':thunk')).lstrip(':'), xs.proto_of(plist)))
         return out
 
     def defps1_sc(f, s, start, end):
         nm = str(f[1])
         plist, body = split(f[2:])
         st = status_of(body) or ('none', 'no body')
-        info = decls.get(('sys', nm))
-        if info:
-            num, dplist, _, _ = info
-            seen_decls.add(('sys', nm))
-            key = f'SYS r4=0x{num:02X}'
-            merged = {**dplist, **plist}
-        else:
-            key = 'SYS r4=?'
-            merged = plist
-        return [Hook('SYS', f'<code>{esc(nm)}</code>', key, st[0], st[1], s.rel, s.line(start),
-                     'address (r4), ' + low(merged.get(':install', ':thunk')).lstrip(':'), xs.proto_of(merged))]
+        infos = decls.get(('sys', nm))
+        if infos:
+            out = []
+            for num, dplist, _, _ in infos:
+                seen_decls.add(('sys', nm, num))
+                merged = {**dplist, **plist}
+                out.append(Hook('SYS', f'<code>{esc(nm)}</code>', f'SYS r4=0x{num:02X}', st[0], st[1],
+                                s.rel, s.line(start),
+                                'address (r4), ' + low(merged.get(':install', ':thunk')).lstrip(':'),
+                                xs.proto_of(merged)))
+            return out
+        return [Hook('SYS', f'<code>{esc(nm)}</code>', 'SYS r4=?', st[0], st[1], s.rel, s.line(start),
+                     'address (r4), ' + low(plist.get(':install', ':thunk')).lstrip(':'), xs.proto_of(plist))]
 
     r = Reader(root, ['ps1'], {'defbios': defbios, 'defps1-sc': defps1_sc}, core).run()
     # Any declared PS1 BIOS/SYS calls in src/os/ps1/svc.lisp without a body show as no HLE
     out = list(r.hooks)
-    for (tbl, nm), (num, dplist, rel, line) in decls.items():
-        if (tbl, nm) not in seen_decls:
-            entry = {'a': 'A0h', 'b': 'B0h', 'c': 'C0h', 'sys': 'SYS'}.get(tbl, tbl)
-            key = f'SYS r4=0x{num:02X}' if tbl == 'sys' else f'{entry} t1=0x{num:02X}'
-            out.append(Hook(entry, f'<code>{esc(nm)}</code>', key, 'none', 'in svc.lisp, no DEFBIOS', rel, line,
-                            'address (r4), thunk' if tbl == 'sys' else 'address (t1), thunk', xs.proto_of(dplist)))
+    for (tbl, nm), infos in decls.items():
+        entry = {'a': 'A0h', 'b': 'B0h', 'c': 'C0h', 'sys': 'SYS'}.get(tbl, tbl)
+        for num, dplist, rel, line in infos:
+            if (tbl, nm, num) not in seen_decls:
+                key = f'SYS r4=0x{num:02X}' if tbl == 'sys' else f'{entry} t1=0x{num:02X}'
+                note = 'in svc.lisp, no DEFPS1-SC' if tbl == 'sys' else 'in svc.lisp, no DEFBIOS'
+                out.append(Hook(entry, f'<code>{esc(nm)}</code>', key, 'none', note, rel, line,
+                                'address (r4), thunk' if tbl == 'sys' else 'address (t1), thunk', xs.proto_of(dplist)))
     return out, r
 
 
