@@ -297,7 +297,7 @@ def hosts_page(data, stamp, have_png=True):
                  for x in h['present']]
     decl = data.get('declarative') or {}
     decl_block = ''
-    if any(decl.get(k) for k in ('deflayers', 'steps', 'kernels', 'libc_deflibc', 'libc_defcfun', 'xcc_frontends')):
+    if any(decl.get(k) for k in ('deflayers', 'layer_rows', 'steps', 'kernels', 'libc_deflibc', 'libc_defcfun', 'xcc_frontends')):
         drows = []
         if decl.get('deflayers') or decl.get('layer_rows'):
             drows.append('<tr><td>Layered pictures<td><code>DEFLAYERS</code> / <code>DEFINE-LAYER-ROWS</code>'

@@ -83,15 +83,18 @@ def _measure_declarative(tree):
         deflayers += len(layers_re.findall(txt))
         layer_rows += len(lrows_re.findall(txt))
         for m in step_re.findall(txt):
-            if m not in steps:
-                steps.append(m.lower())
+            nm = m.lower()
+            if nm not in steps:
+                steps.append(nm)
         for m in kern_re.findall(txt):
-            if m not in kernels:
-                kernels.append(m.lower())
+            nm = m.lower()
+            if nm not in kernels:
+                kernels.append(nm)
         # Macro-expanded CRC kernels in crc-modes.lisp (define-crc32)
         for m in re.findall(r'(?mi)^\s*\(define-crc32\s+([^\s(),`]+)', txt):
-            if m.lower() not in kernels:
-                kernels.append(m.lower())
+            nm = m.lower()
+            if nm not in kernels:
+                kernels.append(nm)
 
     libc_files = []
     libc_deflibc = 0
@@ -99,11 +102,13 @@ def _measure_declarative(tree):
     if os.path.isdir(os.path.join(tree.root, 'src', 'lib', 'libc')):
         for p in tree.files('src/lib/libc', ['*.lisp']):
             stem = os.path.splitext(os.path.basename(p))[0]
-            if stem not in ('package', 'form', 'cform', 'mathform', 'mathkit', 'glibc'):
-                libc_files.append(stem)
             txt = tree.text(p)
-            libc_deflibc += len(re.findall(r'(?mi)^\s*\(deflibc\s+([^\s(),`]+)', txt))
-            libc_defcfun += len(re.findall(r'(?mi)^\s*\(defcfun\s+([^\s(),`]+)', txt))
+            dl = len(re.findall(r'(?mi)^\s*\(deflibc\s+"?([^\s(),`"]+)"?', txt))
+            dc = len(re.findall(r'(?mi)^\s*\(defcfun\s+"?([^\s(),`"]+)"?', txt))
+            if dl or dc:
+                libc_files.append(stem)
+                libc_deflibc += dl
+                libc_defcfun += dc
 
     xcc_frontends = []
     if tree.exists('tools/xcc/src/ir.lisp'):

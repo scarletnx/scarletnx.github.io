@@ -11,7 +11,17 @@ fail() { echo "check-xspe-machines: $*"; exit 1; }
 tmp=$(mktemp -d) || exit 1
 trap '[ -n "$KEEP" ] || rm -rf "$tmp"' EXIT
 src="$tmp/xspe/src"
-mkdir -p "$src/core" "$src/sys/toy" "$src/sys/plain" "$src/dev/audio/beep" "$src/isa/toycpu" "$tmp/none/src/sys/plain" "$tmp/empty/src/isa"
+mkdir -p "$src/core" "$src/sys/toy" "$src/sys/plain" "$src/dev/audio/beep" "$src/isa/toycpu" "$src/isa/alpha_pic" "$src/isa/beta_pic" "$tmp/none/src/sys/plain" "$tmp/empty/src/isa"
+cat > "$src/isa/alpha_pic/pixel.lisp" <<'EOF'
+(defpackage :isa.alpha_pic (:use :cl :core))
+(in-package :isa.alpha_pic)
+(deflayers picture (:size 160 120) (:layer bg (:colour 0)))
+EOF
+cat > "$src/isa/beta_pic/pixel.lisp" <<'EOF'
+(defpackage :isa.beta_pic (:use :cl :core))
+(in-package :isa.beta_pic)
+(deflayers picture (:size 256 192) (:layer bg (:colour 1)))
+EOF
 cat > "$src/core/forms.lisp" <<'EOF'
 (in-package :core)
 (defmacro defbusmap (prefix options &rest lines) (bus-map-form prefix options lines))
@@ -103,7 +113,7 @@ cat > "$src/sys/toy/dev.lisp" <<'EOF'
 (define-commands card :item card-item)
 (define-machine-sound toy-sound (:clock 3200000) (:chips (psg beep :div 2)) (:frames 48000) (:mix (+ psg)) (:hums 1))
 (deflayers toy-picture "the picture" (:size 256 192) (:beam 32 (p0 1)) (:pairs hit t (p0 back) nil (back p0)) (:layer back (:colour (pixel x y))) (:mix (mix back)))
-(define-layer-rows toy-rows isa.toycpu:toy-picture (:now 256 192) (vram i (aref *vram* i) :page 256 :marks *vmarks*))
+(define-layer-rows toy-rows isa.beta_pic:picture (:now 256 192) (vram i (aref *vram* i) :page 256 :marks *vmarks* :copies 64))
 (define-step toy-step (32 a b) (logxor a b))
 (define-kernel toy-kernel (x y) (toy-step x y))
 (defunit toy-unit :isa isa.toycpu::toycpu :step (toy-step) :memory ((#x1000 #x100 :ram)) :clock *now* :window 1024)
@@ -116,7 +126,7 @@ for p in "$tmp/site" "$out/../xspe" "$out/../xspe/toycpu" "$out/../xspe-hooks" "
     printf '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>x</title></head><body></body></html>\n' > "$p/index.html"
 done
 python3 tools/gen-xspe-machines.py "$tmp/xspe" "$out" > "$tmp/log" 2>&1 || { cat "$tmp/log"; fail "not status 0"; }
-grep -q '^gen-xspe-machines: 1 machines, 1 shared parts: 6 address maps of 12 rows, 3 devices of 9 registers, 1 sets of commands' "$tmp/log" ||
+grep -q '^gen-xspe-machines: 1 machines, 3 shared parts: 6 address maps of 12 rows, 3 devices of 9 registers, 1 sets of commands' "$tmp/log" ||
     { cat "$tmp/log"; fail "not 6 maps of 12 rows, 3 devices of 9 registers"; }
 toy="$out/toy/index.html"
 # has WHAT: the page has it, its markup taken out and its spaces made one
@@ -163,7 +173,8 @@ t 'psg|beep|the machine'"'"'s / 2|100,000|' "the chip's steps a second"
 t 'Size|256 x 192 dots|'
 t 'Layer rows toy-rows'
 t 'Active size|256 x 192|'
-t 'vram|i|(aref *vram* i)|page 256, marks *vmarks*|'
+t 'vram|i|(aref *vram* i)|page 256, marks *vmarks*, copies 64|'
+grep -q 'href="../isa/beta_pic/index.html#picture-picture"' "$toy" || fail "layer-rows didn't resolve ISA package qualifier to isa/beta_pic"
 t 'Step toy-step'
 t 'Word width|32 bits|'
 t 'Kernel toy-kernel'
