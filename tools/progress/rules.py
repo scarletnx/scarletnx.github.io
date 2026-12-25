@@ -261,9 +261,9 @@ ISAS = {
                forms=[{'def': 'defgsreg'}],
                sem=[{'def': 'defgsreg', 'body': 2}, {'def': 'greg'}],
                note='a register that only configures is done when draw.lisp or a transfer reads it with GREG'),
-    # GameCube GX: FIFO command opcodes from GX-FIFO-BYTE, primitive dispatch from COMMAND/ASSEMBLE, active BP writes from BP-WRITE (custom gx)
+    # GX: declarative DEF-GX-CMD / DEFBPREG / DEFCPREG / DEFXFREG (with legacy FIFO/BP dispatch fallback, custom gx)
     'gx': dict(kind='gpu', custom='gx',
-               note='counted from the FIFO command and BP-write dispatch in cmd.lisp; lines, line strips and points hit +gap-primitive+ and show grey'),
+               note='declarative GX commands (DEFGXCMD) and BP/CP/XF registers (DEFBPREG/DEFCPREG/DEFXFREG), with legacy FIFO dispatch fallback'),
     # SceGxm as commands: DEFGXM per call, its body the effect on the state
     'gxm': dict(kind='api',
                 forms=[{'def': 'defgxm'}],
@@ -506,20 +506,20 @@ ISAS = {
                     {'def': 'define-moves', 'lower': True, 'prefix': ['mov.'],
                      'suffix': ['.m.atn', '.m.pdn', '.m.r0n', '.atm.n', '.pim.n', '.r0m.n', '.r0.dispm', '.dispm.r0']},
                     {'mention': True, 'skip': ['defshenc'], 'files': ['flow.lisp']}]),
-    # Maxwell SM53: the Sail's encodings (gen/enc.lisp, DEFSM53ENC); DEFSM53 on the same name, a body of only (raise :not-described) not counted
+    # Maxwell SM53: the Sail's encodings (gen/enc.lisp or gen/sm53-enc.lisp, DEFSM53ENC); DEFSM53 on the same name, a body of only (raise :not-described) not counted
     'sm53': dict(kind='gpu',
-                 forms=[{'def': 'defsm53enc', 'files': ['gen/enc.lisp']}],
+                 forms=[{'def': 'defsm53enc', 'files': ['gen/enc.lisp', 'gen/sm53-enc.lisp']}],
                  sem=[{'def': 'defsm53', 'refused': [['raise', ':not-described']]}],
                  note="shader instructions only: the 3D, compute, 2D and DMA classes' methods are state registers, most with no handler of their own, so not counted; a form refused only in some of its cases counts as done"),
-    # Ampere SM86: the Sail's encodings (gen/enc.lisp, DEFSM86ENC); DEFSM86 by name, DEFSM86-ALU on BASE-<rr ri rc ir cr ur ru> and uBASE-..., a refused body not counted
-    'sm86': dict(kind='gpu',
-                 forms=[{'def': 'defsm86enc', 'files': ['gen/enc.lisp']}],
+    # Ampere SM86: the Sail's encodings (gen/enc.lisp or gen/sm86-enc.lisp, DEFSM86ENC); DEFSM86 / unified sass128-*.lisp by name, DEFSM86-ALU on BASE-<rr ri rc ir cr ur ru> and uBASE-..., a refused body not counted
+    'sm86': dict(kind='gpu', custom='sm86',
+                 forms=[{'def': 'defsm86enc', 'files': ['gen/enc.lisp', 'gen/sm86-enc.lisp']}],
                  sem=[{'def': 'defsm86', 'refused': [['raise', ':not-described']]},
                       {'def': 'defsm86-alu', 'prefix': ['', 'u'], 'suffix': ['-rr', '-ri', '-rc', '-ir', '-cr', '-ur', '-ru']}],
                  note="DEFSM86-ALU's forms are its table's BASE-<operands>; one it refuses at expansion (its :refused list, an operand the encoding lacks) still counts as done; a form refused only in some cases counts as done"),
-    # Ada SM89: the encodings (gen/enc.lisp, DEFSM89ENC); DEFSM89 by name, DEFSM89-ALU as SM86's, a refused body not counted
-    'sm89': dict(kind='gpu',
-                 forms=[{'def': 'defsm89enc', 'files': ['gen/enc.lisp']}],
+    # Ada SM89: the encodings (gen/enc.lisp or gen/sm89-enc.lisp, DEFSM89ENC); DEFSM89 / unified sass128-*.lisp by name, DEFSM89-ALU as SM86's, a refused body not counted
+    'sm89': dict(kind='gpu', custom='sm89',
+                 forms=[{'def': 'defsm89enc', 'files': ['gen/enc.lisp', 'gen/sm89-enc.lisp']}],
                  sem=[{'def': 'defsm89', 'refused': [['raise', ':not-described']]},
                       {'def': 'defsm89-alu', 'prefix': ['', 'u'], 'suffix': ['-rr', '-ri', '-rc', '-ir', '-cr', '-ur', '-ru']}],
                  note="as sm86: DEFSM89-ALU's refused forms still count as done; a form refused only in some cases counts as done"),
@@ -624,8 +624,9 @@ ISAS = {
 COMPONENTS = [
     # the main CPU: a CPU model or a recompiled guest named, or a guest ISA that runs programs
     dict(key='cpu', label='CPU', cmake=['XSPE_MACHINE_CPU', 'XSPE_MACHINE_REC'], guest_kinds=['cpu', 'vm', 'dsp']),
-    # the picture: a GPU ISA as a guest, or frames given to the presenter (present.lisp, picture.lisp)
-    dict(key='video', label='GPU / video', guest_kinds=['gpu'], calls=['present', 'present-', 'picture-', 'gfx-']),
+    # the picture: a GPU ISA as a guest, or frames given to the presenter (present.lisp, picture.lisp, layerrows.lisp)
+    dict(key='video', label='GPU / video', guest_kinds=['gpu'],
+         calls=['present', 'present-', 'picture-', 'gfx-', 'define-layer-rows', 'deflayers']),
     # sound: the core audio state (audio.lisp, audout.lisp) or a sound chip of src/dev
     dict(key='audio', label='audio', calls=['aud-', 'audio-', 'defaudbank'],
          areas=['dev/psg', 'dev/spu', 'dev/spu2', 'dev/opl', 'dev/sb16', 'dev/gus']),
@@ -635,8 +636,8 @@ COMPONENTS = [
     dict(key='storage', label='storage', calls=['iso-', 'xdvdfs-', 'host-fs-'],
          areas=['dev/blk', 'dev/ata', 'dev/ahci', 'dev/nvme', 'dev/sdcard', 'dev/sdhci', 'dev/pflash'],
          paths=['*/fs/*.lisp', '*/fs.lisp', '*/*/fs.lisp', '*/fs*.lisp']),
-    # the program's loader: the machine boots an image (src/run/machine.lisp's MACHINE-BOOT)
-    dict(key='loader', label='loader', defines=['machine-boot']),
+    # the program's loader: the machine boots an image (src/run/machine.lisp's MACHINE-BOOT or DEFINE-MACHINE-ENTRY)
+    dict(key='loader', label='loader', defines=['machine-boot'], calls=['define-machine-entry']),
     # the system software: HLE or service areas (cmake/switch.cmake)
     dict(key='os', label='OS / HLE', cmake=['XSPE_MACHINE_HLE_AREAS', 'XSPE_MACHINE_SERVICE_AREAS']),
 ]

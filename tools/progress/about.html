@@ -17,10 +17,13 @@ squarified treemap SVGs/PNGs with built-in colour-swatch legends for every page
 </ul>
 
 <h2><a name="isas">Chart 1: Guest ISAs (<code>src/isa/</code>)</a></h2>
-<p>Every folder in <code>src/isa/</code> is measured against its declared forms (encodings, commands, or opcodes) and
-how many have executing semantics. ISAs with external tables (Sail, SDM, binutils, Mesa) use explicit rules in
-<code>tools/progress/rules.py</code>; any new ISA added to <code>src/isa/</code> is automatically discovered via its
-<code>DEF*ENC</code> / <code>DEF*</code> instruction macros or opcode dispatch without editing the generator.</p>
+<p>Every folder in <code>src/isa/</code> is measured against its declared forms (encodings, commands, layered pictures
+via <code>DEFLAYERS</code>, or opcodes) and how many have executing semantics. Unified ISA families
+(<code>arm</code> with <code>a32</code>/<code>a64</code>, <code>nvsass</code> with
+<code>sm53</code>/<code>sm86</code>/<code>sm89</code>, <code>nvmme</code>) preserve each sub-ISA's namespace. ISAs
+with external tables (Sail, SDM, binutils, Mesa) use explicit rules in <code>tools/progress/rules.py</code>; any new
+ISA added to <code>src/isa/</code> is automatically discovered via its <code>DEF*ENC</code> / <code>DEF*</code> /
+<code>DEFLAYERS</code> macros or opcode dispatch without editing the generator.</p>
 
 <h2><a name="hosts">Chart 2: Host Targets (4 layers)</a></h2>
 <p>Hosts are auto-discovered separately from guest ISAs across four distinct layers:</p>
@@ -33,6 +36,10 @@ SAT-verified backends, <code>*vec.lisp</code> SIMD layers, and <code>grv*.lisp</
 (<code>unix</code>, <code>win32</code>, <code>android</code>, <code>dos</code>) and runtime adapters.</li>
 <li><b>Host GPU Presenters (<code>src/present/</code> + <code>src/files.cmake</code>):</b> every <code>XSPE_GPU</code>
 backend classified as Full (presenter + compute rasterizer), Presenter-only, or Bring-up (refused at configure).</li>
+<li><b>Declarative Kernels, Libraries &amp; Compiler Front Ends:</b> layered pictures (<code>DEFLAYERS</code> /
+<code>DEFINE-LAYER-ROWS</code>), unified step kernels (<code>src/core/step.lisp</code>: SHA, CRC, GHASH, LZ4,
+Inflate, Zstandard), built-in Lisp-declared C library (<code>src/lib/libc/</code>), and <code>xcc</code> language front
+ends (C, Rust, C++23) lowered through the shared IR.</li>
 </ul>
 
 <h2><a name="components">Chart 3: Core Systems &amp; OS Layers</a></h2>

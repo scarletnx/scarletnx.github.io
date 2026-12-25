@@ -64,6 +64,68 @@ def git(root, *args):
         return ''
 
 
+def _measure_declarative(tree):
+    """discover declarative subsystems added in src/core/, src/lib/, and tools/xcc/:
+    layered pictures (DEFLAYERS / DEFINE-LAYER-ROWS), unified step kernels (DEFINE-STEP /
+    DEFINE-KERNEL), Lisp-declared C library (src/lib/libc/ DEFLIBC / DEFCFUN), and xcc
+    language front ends lowered through the shared IR (C, Rust, C++23)."""
+    import re
+    deflayers = 0
+    layer_rows = 0
+    steps = []
+    kernels = []
+    step_re = re.compile(r'(?mi)^\s*\(define-step\s+([^\s(),`]+)')
+    kern_re = re.compile(r'(?mi)^\s*\(define-kernel\s+([^\s(),`]+)')
+    layers_re = re.compile(r'(?mi)^\s*\(deflayers\s+([^\s(),`]+)')
+    lrows_re = re.compile(r'(?mi)^\s*\(define-layer-rows\s+([^\s(),`]+)')
+    for rel in sorted(tree.sources.packages):
+        txt = tree.text('src/' + rel)
+        deflayers += len(layers_re.findall(txt))
+        layer_rows += len(lrows_re.findall(txt))
+        for m in step_re.findall(txt):
+            if m not in steps:
+                steps.append(m.lower())
+        for m in kern_re.findall(txt):
+            if m not in kernels:
+                kernels.append(m.lower())
+        # Macro-expanded CRC kernels in crc-modes.lisp (define-crc32)
+        for m in re.findall(r'(?mi)^\s*\(define-crc32\s+([^\s(),`]+)', txt):
+            if m.lower() not in kernels:
+                kernels.append(m.lower())
+
+    libc_files = []
+    libc_deflibc = 0
+    libc_defcfun = 0
+    if os.path.isdir(os.path.join(tree.root, 'src', 'lib', 'libc')):
+        for p in tree.files('src/lib/libc', ['*.lisp']):
+            stem = os.path.splitext(os.path.basename(p))[0]
+            if stem not in ('package', 'form', 'cform', 'mathform', 'mathkit', 'glibc'):
+                libc_files.append(stem)
+            txt = tree.text(p)
+            libc_deflibc += len(re.findall(r'(?mi)^\s*\(deflibc\s+([^\s(),`]+)', txt))
+            libc_defcfun += len(re.findall(r'(?mi)^\s*\(defcfun\s+([^\s(),`]+)', txt))
+
+    xcc_frontends = []
+    if tree.exists('tools/xcc/src/ir.lisp'):
+        if tree.exists('tools/xcc/src/cgram.lisp') or tree.exists('tools/xcc/src/lctype.lisp'):
+            xcc_frontends.append('C')
+        if tree.exists('tools/xcc/src/rsfront.lisp') and os.path.isdir(os.path.join(tree.root, 'tools', 'xcc', 'rust')):
+            xcc_frontends.append('Rust')
+        if tree.exists('tools/xcc/src/cxfront.lisp') and os.path.isdir(os.path.join(tree.root, 'tools', 'xcc', 'cxx')):
+            xcc_frontends.append('C++23')
+
+    return {
+        'deflayers': deflayers,
+        'layer_rows': layer_rows,
+        'steps': len(steps),
+        'kernels': sorted(kernels),
+        'libc_modules': sorted(libc_files),
+        'libc_deflibc': libc_deflibc,
+        'libc_defcfun': libc_defcfun,
+        'xcc_frontends': xcc_frontends,
+    }
+
+
 def measure(root):
     """everything the progress tracker shows, measured live from the xspe tree at ROOT"""
     tree = scan.Tree(root)
@@ -173,6 +235,7 @@ def measure(root):
     for item in devs_data['items']:
         item['tested'] = (item['id'] in tested_devs or tree.exists('tests/dev/' + item['id'])) if has_tests_dev else None
     mame_data = mame.measure(tree)
+    decl_data = _measure_declarative(tree)
 
     with_tables = set(out_f)
     gaps = []
@@ -218,6 +281,7 @@ def measure(root):
         'unverified': unverified,
         'devices': devs_data,
         'mame': mame_data,
+        'declarative': decl_data,
         'gaps': gaps,
         'tiers': tier_counts,
         'totals': {

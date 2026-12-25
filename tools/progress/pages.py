@@ -295,6 +295,32 @@ def hosts_page(data, stamp, have_png=True):
     pres_rows = ['<tr><td><code>%s</code><td>%s<td>%s<td>%s'
                  % (esc(x['id']), esc(x['tier']), 'raw' if x['raw'] else 'API', 'yes' if x['raster'] else '-')
                  for x in h['present']]
+    decl = data.get('declarative') or {}
+    decl_block = ''
+    if any(decl.get(k) for k in ('deflayers', 'steps', 'kernels', 'libc_deflibc', 'libc_defcfun', 'xcc_frontends')):
+        drows = []
+        if decl.get('deflayers') or decl.get('layer_rows'):
+            drows.append('<tr><td>Layered pictures<td><code>DEFLAYERS</code> / <code>DEFINE-LAYER-ROWS</code>'
+                         '<td>%d pictures, %d machine row bindings'
+                         % (decl.get('deflayers', 0), decl.get('layer_rows', 0)))
+        if decl.get('steps') or decl.get('kernels'):
+            klist = ', '.join('<code>%s</code>' % esc(k) for k in decl.get('kernels', ()))
+            drows.append('<tr><td>Unified step kernels<td><code>src/core/step.lisp</code>'
+                         '<td>%d steps, %d kernels%s'
+                         % (decl.get('steps', 0), len(decl.get('kernels', ())),
+                            ' (%s)' % klist if klist else ''))
+        if decl.get('libc_deflibc') or decl.get('libc_defcfun'):
+            drows.append('<tr><td>Built-in C library<td><code>src/lib/libc/</code>'
+                         '<td>%d <code>deflibc</code> + %d <code>defcfun</code> across %d header modules'
+                         % (decl.get('libc_deflibc', 0), decl.get('libc_defcfun', 0),
+                            len(decl.get('libc_modules', ()))))
+        if decl.get('xcc_frontends'):
+            drows.append('<tr><td>Compiler front ends<td><code>tools/xcc/</code> (shared IR)'
+                         '<td>%s' % esc(', '.join(decl['xcc_frontends'])))
+        if drows:
+            decl_block = ('\n<h2>Declarative kernels, libraries &amp; compiler front ends</h2>\n'
+                          '<table border="1" cellpadding="2">\n<tr><th>subsystem<th>source<th>discovered</tr>\n%s\n</table>'
+                          % '\n'.join(drows))
     body = (
         '<h1>xspe progress: host targets</h1>\n%s\n'
         '<p>Auto-discovered from <code>src/rec/</code>, <code>src/isel/</code>, '
@@ -311,12 +337,12 @@ def hosts_page(data, stamp, have_png=True):
         '<table border="1" cellpadding="2">\n<tr><th>OS<th>resolute<th>hostisa</tr>\n%s\n</table>\n'
         '<p><b>Runtime adapters:</b> %s.</p>\n'
         '<h2>Host GPU presenters (<code>src/present/</code>)</h2>\n'
-        '<table border="1" cellpadding="2">\n<tr><th>XSPE_GPU<th>tier<th>mode<th>compute raster</tr>\n%s\n</table>'
+        '<table border="1" cellpadding="2">\n<tr><th>XSPE_GPU<th>tier<th>mode<th>compute raster</tr>\n%s\n</table>%s'
         % (nav(), esc(stamp),
            picture('hosts', have_png, 'Host targets map: native recompilers, CPU isel, host OS and GPU presenters', 1000),
            '\n'.join(rec_rows), '\n'.join(isel_rows), gpu_isel, grv_list,
            ', '.join('%s (%d)' % (esc(k), v) for k, v in sorted(h['bindings'].items())) or 'none',
-           '\n'.join(os_rows), adapters, '\n'.join(pres_rows))
+           '\n'.join(os_rows), adapters, '\n'.join(pres_rows), decl_block)
     )
     return page('xspe progress: host targets', body)
 

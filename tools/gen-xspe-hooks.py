@@ -282,17 +282,76 @@ def horizon_svc(root, core):
 
 
 def ps1_bios(root, core):
+    decls = {}  # (table, name) -> (num, plist, rel, line)
+    for rel in xs.index(root).files('ps1', 'defsvc-decl'):
+        s = xs.Src.get(root, rel)
+        for d, start, _ in s.forms:
+            if gx.head(d) == 'defsvc-decl' and len(d) >= 4 and isinstance(d[1], int):
+                num = d[1]
+                tbl = {0xA: 'a', 0xB: 'b', 0xC: 'c', 0x0: 'sys'}.get(num >> 8)
+                if tbl:
+                    decls[(tbl, str(d[3]))] = (num & 0xFF, split(d[4:])[0], rel, s.line(start))
+
+    seen_decls = set()
+
     def defbios(f, s, start, end):
-        plist, body = split(f[4:])
-        nums = f[2] if isinstance(f[2], list) else [f[2]]
         table = low(f[1]).lstrip(':')
         entry = {'a': 'A0h', 'b': 'B0h', 'c': 'C0h'}.get(table, table)
+        # Legacy form: (defbios :a #x2A "memcpy" [plist] body...) or (defbios :b (#x3D #x3E) "putchar" ...)
+        arg2 = f[2]
+        is_legacy = isinstance(arg2, int) or (isinstance(arg2, list) and arg2 and all(isinstance(x, int) for x in arg2))
+        if is_legacy:
+            plist, body = split(f[4:])
+            nums = arg2 if isinstance(arg2, list) else [arg2]
+            st = status_of(body) or ('none', 'no body')
+            return [Hook(entry, f'<code>{esc(f[3])}</code>', f'{entry} t1=' + ' '.join(f'0x{n:02X}' for n in nums),
+                         st[0], st[1], s.rel, s.line(start),
+                         'address (t1), ' + low(plist.get(':install', ':thunk')).lstrip(':'), xs.proto_of(plist))]
+        # Modern form: (defbios :a "memcpy" [plist] body...) or (defbios :a ("strtoul" "strtol") [plist] body...)
+        names = [str(x) for x in arg2] if isinstance(arg2, list) else [str(arg2)]
+        plist, body = split(f[3:])
         st = status_of(body) or ('none', 'no body')
-        return [Hook(entry, f'<code>{esc(f[3])}</code>', f'{entry} t1=' + ' '.join(f'0x{n:02X}' for n in nums),
-                     st[0], st[1], s.rel, s.line(start),
-                     'address (t1), ' + low(plist.get(':install', ':thunk')).lstrip(':'), xs.proto_of(plist))]
-    r = Reader(root, ['ps1'], {'defbios': defbios}, core).run()
-    return r.hooks, r
+        out = []
+        for nm in names:
+            info = decls.get((table, nm))
+            if info:
+                num, dplist, _, _ = info
+                seen_decls.add((table, nm))
+                key = f'{entry} t1=0x{num:02X}'
+                merged = {**dplist, **plist}
+            else:
+                key = f'{entry} t1=?'
+                merged = plist
+            out.append(Hook(entry, f'<code>{esc(nm)}</code>', key, st[0], st[1], s.rel, s.line(start),
+                            'address (t1), ' + low(merged.get(':install', ':thunk')).lstrip(':'), xs.proto_of(merged)))
+        return out
+
+    def defps1_sc(f, s, start, end):
+        nm = str(f[1])
+        plist, body = split(f[2:])
+        st = status_of(body) or ('none', 'no body')
+        info = decls.get(('sys', nm))
+        if info:
+            num, dplist, _, _ = info
+            seen_decls.add(('sys', nm))
+            key = f'SYS r4=0x{num:02X}'
+            merged = {**dplist, **plist}
+        else:
+            key = 'SYS r4=?'
+            merged = plist
+        return [Hook('SYS', f'<code>{esc(nm)}</code>', key, st[0], st[1], s.rel, s.line(start),
+                     'address (r4), ' + low(merged.get(':install', ':thunk')).lstrip(':'), xs.proto_of(merged))]
+
+    r = Reader(root, ['ps1'], {'defbios': defbios, 'defps1-sc': defps1_sc}, core).run()
+    # Any declared PS1 BIOS/SYS calls in src/os/ps1/svc.lisp without a body show as no HLE
+    out = list(r.hooks)
+    for (tbl, nm), (num, dplist, rel, line) in decls.items():
+        if (tbl, nm) not in seen_decls:
+            entry = {'a': 'A0h', 'b': 'B0h', 'c': 'C0h', 'sys': 'SYS'}.get(tbl, tbl)
+            key = f'SYS r4=0x{num:02X}' if tbl == 'sys' else f'{entry} t1=0x{num:02X}'
+            out.append(Hook(entry, f'<code>{esc(nm)}</code>', key, 'none', 'in svc.lisp, no DEFBIOS', rel, line,
+                            'address (r4), thunk' if tbl == 'sys' else 'address (t1), thunk', xs.proto_of(dplist)))
+    return out, r
 
 
 def n64(root, core):
@@ -573,7 +632,7 @@ PARTS = [
     ('xsx', 'Xbox Series X|S', 'Ordinal', 'DEFXHLE over the export table (DEFXDLL), by DLL', xsx),
     ('win32', 'Windows (win32)', 'Ordinal', 'DEFWIN32-STDCALL, -CDECL ... and -STUB, by DLL', win32),
 ]
-READ = {'defhook', 'defsvc-decl', 'defsvc', 'defbios', 'defultra', 'defvhle', 'defvhle-nid', 'defvhle-todo', 'defhle',
+READ = {'defhook', 'defsvc-decl', 'defsvc', 'defbios', 'defps1-sc', 'defultra', 'defvhle', 'defvhle-nid', 'defvhle-todo', 'defhle',
         'defhle-fp', 'defhle-todo', 'defhle-object', 'defhle-named', 'defhle-alias', 'defxhle', 'defxhle-todo',
         'defxdll', 'defwin32-stdcall', 'defwin32-cdecl', 'defwin32-thiscall', 'defwin32-fastcall', 'defwin32-stub',
         'deflv2', 'deflv2-todo', 'defphle', 'defkernel', 'defkdata'}

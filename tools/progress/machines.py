@@ -172,9 +172,11 @@ def measure_machine(tree, name, rules, isa_kinds, dev_areas=None, rec_map=None):
     """one machine (1-level or 2-level): its components, category, maturity tier, rec hosts, shared areas"""
     base = 'src/sys/' + name
     text = tree.text(base + '/machine.cmake')
+    files_cmake = tree.text(base + '/files.cmake')
     skeleton = is_skeleton(text)
     comps = {c['key']: False for c in rules.COMPONENTS}
-    areas = areas_of(text)
+    file_os = ['os/' + m for m in re.findall(r'(?:\.\./|(?<![\w/]))os/([A-Za-z0-9_-]+)', files_cmake)]
+    areas = areas_of(text) + file_os
     sets = machine_sets(text)
     os_layers = sets.get('XSPE_MACHINE_OS', [])
     for ol in os_layers:
@@ -214,7 +216,7 @@ def measure_machine(tree, name, rules, isa_kinds, dev_areas=None, rec_map=None):
         hit = False
         for v in c.get('cmake', []):
             hit |= bool(sets.get(v))
-        if key == 'os' and os_layers:
+        if key == 'os' and (os_layers or any(a.startswith('os/') for a in areas)):
             hit = True
         hit |= any(isa_kinds.get(g) in c.get('guest_kinds', ()) for g in guests)
         for pre in c.get('calls', []):
@@ -527,8 +529,10 @@ def discover_os_layers(tree, machines_map):
     for name in tree.dirs('src/os'):
         rel = 'src/os/' + name
         files = tree.files(rel)
+        pref = 'os/' + name
         used_by = sorted(m for m, v in machines_map.items()
-                         if name in v.get('os_layers', ()) or ('os/' + name) in v.get('areas', ()))
+                         if name in v.get('os_layers', ())
+                         or any(a == pref or a.startswith(pref + '/') for a in v.get('areas', ())))
         out[name] = {'files': len(files), 'used_by': used_by}
     return out
 

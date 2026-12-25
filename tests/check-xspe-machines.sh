@@ -103,7 +103,10 @@ cat > "$src/sys/toy/dev.lisp" <<'EOF'
 (define-commands card :item card-item)
 (define-machine-sound toy-sound (:clock 3200000) (:chips (psg beep :div 2)) (:frames 48000) (:mix (+ psg)) (:hums 1))
 (deflayers toy-picture "the picture" (:size 256 192) (:beam 32 (p0 1)) (:pairs hit t (p0 back) nil (back p0)) (:layer back (:colour (pixel x y))) (:mix (mix back)))
-(defunit toy-unit :isa isa.toycpu::toycpu :step (toy-step) :memory ((#x1000 #x100 :ram)))
+(define-layer-rows toy-rows isa.toycpu:toy-picture (:now 256 192) (vram i (aref *vram* i) :page 256 :marks *vmarks*))
+(define-step toy-step (32 a b) (logxor a b))
+(define-kernel toy-kernel (x y) (toy-step x y))
+(defunit toy-unit :isa isa.toycpu::toycpu :step (toy-step) :memory ((#x1000 #x100 :ram)) :clock *now* :window 1024)
 (defspace toy-space (:bits 32 :page #x1000) (code #x400000 #x10000 :fixed) (heap nil #x100000 :ours :align #x10000))
 EOF
 cp -r "$src/sys/toy" "$tmp/toy"
@@ -158,7 +161,16 @@ t 'Two at one dot|hit, while t: 0 (p0 back), 2 (back p0)|' "a picture's pairs"
 t 'An item is taken by|card-item|'
 t 'psg|beep|the machine'"'"'s / 2|100,000|' "the chip's steps a second"
 t 'Size|256 x 192 dots|'
+t 'Layer rows toy-rows'
+t 'Active size|256 x 192|'
+t 'vram|i|(aref *vram* i)|page 256, marks *vmarks*|'
+t 'Step toy-step'
+t 'Word width|32 bits|'
+t 'Kernel toy-kernel'
+t 'Steps used|toy-step|'
 t 'Unit toy-unit'
+t 'Clock|*now*|'
+t 'Window, clocks|1024|'
 t '0x00400000..0x0040FFFF|64 KiB|code|'
 t 'Placed by' && t 'anywhere|1 MiB|heap|the kit|at a multiple of #x10000|'
 grep -q 'href="../dev/audio/beep/index.html#device-beep-reg"' "$toy" || fail "no link to the shared chip's registers"
