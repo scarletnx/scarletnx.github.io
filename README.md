@@ -67,7 +67,9 @@ file. `tests/check-notes.sh` makes a few notes written for it and checks the pag
 
 `manual/xspe/` is the xspe models, listed on the main page as *xspe models*: a manual of every instruction set
 [xspe](https://github.com/scarletnx/xspe) describes, one per folder of its `src/isa/` (ppc, spu, x86, mips, rv64, vu,
-gs, psxgpu, rsx, spirv, vk, sm53, sm86, sm89, a64, a32, m68k, gcn, rdna, i915, adreno...). `tools/gen-xspe.py`
+gs, psxgpu, rsx, spirv, vk, arm, nvsass, m68k, gcn, rdna, i915, adreno...), plus its built-in Lisp-declared C library
+(`src/lib/libc/`, `deflibc`/`defcfun`) and `tools/xcc/` language front ends (C, Rust, C++23) lowered through the shared
+IR to `cbc`. `tools/gen-xspe.py`
 reads the Lisp (and `src/core/`'s macros, which the ISAs' call): each model's page is its `README.md`, its files and
 what it could not read with the reason, and each file's pages are its definitions, an instruction's with its
 assembler syntax, description, the comment above it, the diagram of its encoding (as xspe's macros build it: an
@@ -113,7 +115,8 @@ files that define them. A machine's page (its folder in `src/sys/`) and a shared
 maps (`DEFBUSMAP`: address, size, what lies there, when, and who answers each address), the devices' registers
 (`DEFDEVICE`, `DEFDEVREG`: offset, access, reset, fields, what a written 1 does), the commands of cards and units
 (`DEFCOMMANDS`), the sound chips, their voices and the mix (`DEFSOUNDCHIP`, `DEFVOICE`, `DEFFM`,
-`DEFINE-MACHINE-SOUND`), the pictures (`DEFLAYERS`), the units (`DEFUNIT`) and the address spaces (`DEFSPACE`). A
+`DEFINE-MACHINE-SOUND`), the pictures (`DEFLAYERS`, `DEFINE-LAYER-ROWS`), the unified step kernels (`DEFINE-STEP`,
+`DEFINE-KERNEL`: SHA, CRC, GHASH, LZ4, Inflate, Zstandard), the units (`DEFUNIT`) and the address spaces (`DEFSPACE`). A
 folder's wrapper macros are expanded. Nothing is dropped without a word: a word of a form that the tool doesn't know
 stands on the page as the source has it, marked, and is named on stderr (a warning of the workflow's run); a macro that
 can't be expanded is listed with the reason; each page names what else its folder declares, and the index the forms of

@@ -13,9 +13,32 @@ import sexp
 
 _REC_PAIR = re.compile(r'^([a-z0-9]+?)(x86|a64|i386|ppc|rv64)(?:m)?\.lisp$')
 _REC_PAIR_STEM = re.compile(r'^([a-z0-9]+?)(x86|a64|i386|ppc|rv64)$')
-_REC_CORE_PREFIX = {'emit', 'gen', 'space', 'vec', 'aot'}
+_REC_CORE_PREFIX = {'emit', 'gen', 'space', 'vec', 'aot', 'flag'}
 _OS_PLATFORMS = ('unix', 'win32', 'android', 'dos')
 _RESOLUTE_SKIP = {'common'}
+
+
+def _cpuhost_entries(tree, isa_dirs):
+    """discover CPU hosts declared by src/isa/*/cpuhost.cmake -> [(host_name, rec_family)].
+    Honours XSPE_CPU_HOST_NAMES (e.g. src/isa/arm/cpuhost.cmake declaring a64) and
+    XSPE_CPU_HOST_REC_FAMILY_<host> when present."""
+    entries = []
+    seen = set()
+    for d in sorted(isa_dirs):
+        rel = 'src/%s/cpuhost.cmake' % isa_dirs[d]
+        if not tree.exists(rel):
+            continue
+        txt = tree.text(rel)
+        m_names = re.search(r'\bset\s*\(\s*XSPE_CPU_HOST_NAMES\s+([^)]+)\)', txt)
+        names = m_names.group(1).split() if m_names else [d]
+        for h in names:
+            if h in seen:
+                continue
+            seen.add(h)
+            m_fam = re.search(r'\bset\s*\(\s*XSPE_CPU_HOST_REC_FAMILY_%s\s+([^\s)]+)' % re.escape(h), txt)
+            fam = m_fam.group(1).strip('"') if m_fam else h
+            entries.append((h, fam))
+    return entries
 
 
 def rec_pairs_by_host(tree):
@@ -57,6 +80,35 @@ def rec_pairs_by_host(tree):
             if pm:
                 add_pair(m.group(2), pm.group(2))
 
+        # 3b. Automatic (guest, host) pair derivation via xspe_rec_auto_guests + XSPE_REC_NO_HOST_<guest>
+        if 'xspe_rec_auto_guests' in rp:
+            auto_guests = set()
+            for mf in tree.files('src/sys', ['*/machine.cmake', '*/*/machine.cmake']):
+                for m in re.finditer(r'(?m)^\s*set\s*\(\s*XSPE_MACHINE_REC\s+([^)]+)\)', tree.text(mf)):
+                    for g in m.group(1).split():
+                        if g and not g.startswith('$'):
+                            auto_guests.add(g)
+            for fn in sorted(rec_files):
+                if fn.endswith('.lisp'):
+                    rg = fn[:-5]
+                    if rg not in _REC_CORE_PREFIX and (
+                            tree.exists('src/isa/%s/package.lisp' % rg)
+                            or tree.exists('src/isa/arm/%s/package.lisp' % rg)):
+                        auto_guests.add(rg)
+            no_host = {}
+            for m in re.finditer(r'\bset\s*\(\s*XSPE_REC_NO_HOST_([a-z0-9]+)\s+([^)]+)\)', rp):
+                no_host[m.group(1)] = set(m.group(2).split())
+            host_entries = list(_cpuhost_entries(tree, tree.sources.isas))
+            if tree.exists('src/isel/i386.lisp') and not any(h == 'i386' for h, _ in host_entries):
+                host_entries.append(('i386', 'x86'))
+            auto_hosts = [h for h, fam in host_entries
+                          if tree.exists('src/isel/%s.lisp' % h) and ('emit%s.lisp' % fam) in rec_files]
+            for g in sorted(auto_guests):
+                blocked = no_host.get(g, ())
+                for h in auto_hosts:
+                    if h not in blocked:
+                        add_pair(g, h)
+
     # 4. Remaining src/isel/<guest><host>.lisp pairs recognized by recpairs.cmake when src/rec/guest.lisp exists
     isel_dir = os.path.join(tree.root, 'src', 'isel')
     if 'guest.lisp' in rec_files and os.path.isdir(isel_dir):
@@ -79,7 +131,7 @@ def _isel_hosts(tree, isa_dirs):
     isel_dir = os.path.join(tree.root, 'src', 'isel')
     files = sorted(f for f in os.listdir(isel_dir) if f.endswith('.lisp')) if os.path.isdir(isel_dir) else []
     file_set = set(files)
-    cpuhost_isas = sorted(d for d in isa_dirs if tree.exists('src/%s/cpuhost.cmake' % isa_dirs[d]))
+    cpuhost_isas = sorted(h for h, _ in _cpuhost_entries(tree, isa_dirs))
 
     # Discover SAT/DEFINSN host tile declarations: DEFINE-ISEL-HOST, DEFINE-HOST-TILES, and INSN-HOST.
     defined_tags, paths = {}, {}

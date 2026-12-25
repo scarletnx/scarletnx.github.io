@@ -95,6 +95,15 @@ cat > "$isa/i915/gen/cmds.lisp" <<'EOF'
   ("MI Command Opcode" 23 28 "uint" :default 0)
   ("Command Type" 29 31 "uint" :default 0))
 EOF
+mkdir -p "$tmp/xspe/src/lib/libc" "$tmp/xspe/tools/xcc/src" "$tmp/xspe/tools/xcc/rust" "$tmp/xspe/tools/xcc/cxx"
+printf ';;;; string.lisp - <string.h>\n(deflibc memcpy () nil)\n' > "$tmp/xspe/src/lib/libc/string.lisp"
+printf ';;;; stdio.lisp - <stdio.h>\n(defcfun fopen () nil)\n' > "$tmp/xspe/src/lib/libc/stdio.lisp"
+printf '(in-package :xcc)\n' > "$tmp/xspe/tools/xcc/src/ir.lisp"
+printf '(in-package :xcc)\n' > "$tmp/xspe/tools/xcc/src/cgram.lisp"
+printf '(in-package :xcc)\n' > "$tmp/xspe/tools/xcc/src/rsfront.lisp"
+printf '(in-package :xcc.rust)\n' > "$tmp/xspe/tools/xcc/rust/gram.lisp"
+printf '(in-package :xcc)\n' > "$tmp/xspe/tools/xcc/src/cxfront.lisp"
+printf '(in-package :xcc.cxx)\n' > "$tmp/xspe/tools/xcc/cxx/gram.lisp"
 
 python3 tools/gen-xspe.py "$tmp/xspe" "$tmp/site/manual/xspe" > "$tmp/log" 2>&1
 [ $? = 3 ] || { cat "$tmp/log"; fail "not status 3 with a model it can't read"; }
@@ -102,6 +111,9 @@ out="$tmp/site/manual/xspe"
 grep -q 'gen-xspe: src/isa/broken' "$tmp/log" || fail "the broken model's failure isn't told"
 grep -q 'Not made this time' "$out/broken/index.html" || fail "no page in the broken model's place"
 grep -q 'href="demo/">demo</a>' "$out/index.html" || fail "the index doesn't list demo"
+grep -q 'href="libc/">Built-in C library' "$out/index.html" || fail "the index doesn't list src/lib/libc"
+grep -q 'xcc: Rust front end' "$out/index.html" && grep -q 'xcc: C++23 front end' "$out/index.html" || fail "the index doesn't list Rust and C++23 front ends"
+[ -f "$out/libc/index.html" ] && grep -q '<code>memcpy</code>' "$out/libc/index.html" && grep -q '<code>fopen</code>' "$out/libc/index.html" || fail "libc/index.html missing functions"
 grep -q '<h2 id="files">Files</h2>' "$out/demo/index.html" || fail "the README isn't on demo's page"
 page="$out/demo/demo.html"
 [ -f "$page" ] || fail "no demo.html"

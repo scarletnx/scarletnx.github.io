@@ -784,9 +784,29 @@ def z80(tree, base, rule=None):
 
 
 def gx(tree, base, rule=None):
-    """GameCube GX: FIFO command opcodes from GX-FIFO-BYTE, primitive dispatch from COMMAND and
-    ASSEMBLE (lines and points hit +gap-primitive+ and show grey), and active BP writes from BP-WRITE"""
+    """GX: declarative DEF-GX-CMD + DEFBPREG/DEFCPREG/DEFXFREG (modern src/isa/gx/), falling back
+    to legacy FIFO command / BP-write dispatch in GX-FIFO-BYTE / COMMAND / BP-WRITE for older commits."""
     import scan
+    # Modern declarative GX: defgxcmd (cmd.lisp) + defbpreg / defcpreg / defxfreg (regs.lisp)
+    decl_forms, decl_done, decl_groups = [], set(), {}
+    decl_heads = (('defgxcmd', 'cmd'), ('defbpreg', 'bp'), ('defcpreg', 'cp'), ('defxfreg', 'xf'))
+    for path in tree.files(base, tree.loaded(base)):
+        for f in sexp.walk(tree.forms(path)):
+            if not f or type(f[0]) is not str or len(f) < 2:
+                continue
+            for hd, grp in decl_heads:
+                if f[0] == hd:
+                    nm = symbol(f[1])
+                    if nm:
+                        key = '%s:%s' % (grp, nm)
+                        if key not in decl_groups:
+                            decl_forms.append(key)
+                            decl_groups[key] = grp
+                            decl_done.add(key)
+    if any(g == 'cmd' for g in decl_groups.values()):
+        scan._LAST_GROUPS['gx'] = decl_groups
+        return decl_forms, decl_done
+
     defuns = _defuns(tree, base)
     fifo = defuns.get('gx-fifo-byte')
     if not fifo:
@@ -1554,3 +1574,94 @@ def wasm(tree, base, rule=None):
                 done.add(nm)
     scan._LAST_GROUPS['wasm'] = groups
     return forms, done & set(forms)
+
+
+_SASS128_ALU_SUFFIXES = ('-rr', '-ri', '-rc', '-ir', '-cr', '-ur', '-ru')
+
+
+def _sass128(tree, base, rule, isa_name):
+    """Unified 128-bit NVSASS (sm86 / sm89): reads the encoding table (gen/enc.lisp or
+    gen/<isa>-enc.lisp) and collects semantics from both direct DEFSM86/DEFSM89 forms (legacy)
+    and parametric (,def-mac ...) / (,defalu-mac ...) inside sass128-*.lisp, evaluating
+    is-sm89 / (eq isa-sym 'sm89) compile-time branches."""
+    import scan
+    is_sm89 = (isa_name == 'sm89')
+    m = scan.measure_isa(tree, isa_name, {k: v for k, v in rule.items() if k != 'custom'}, base=base)
+    forms, done = list(m['forms']), set(m['done'])
+
+    def eval_cond(test):
+        if test == 'is-sm89':
+            return is_sm89
+        if isinstance(test, list) and len(test) == 3 and test[0] == 'eq' and test[1] == 'isa-sym':
+            target = test[2][1] if isinstance(test[2], list) and test[2][:1] == ['quote'] else test[2]
+            return target == isa_name
+        if isinstance(test, list) and len(test) == 2 and test[0] == 'not':
+            r = eval_cond(test[1])
+            return None if r is None else not r
+        return None
+
+    def body_refused(items):
+        rest = [x for x in items
+                if not (isinstance(x, list) and x and isinstance(x[0], str) and x[0].startswith(':'))
+                and not isinstance(x, Str)]
+        return bool(rest) and all(x == ['raise', ':not-described'] for x in rest)
+
+    def walk_sass(node):
+        if not isinstance(node, list) or not node:
+            return
+        hd = node[0]
+        if hd in ('unquote', 'splice') and len(node) == 2:
+            walk_sass(node[1])
+            return
+        if hd == 'if' and len(node) >= 3:
+            r = eval_cond(node[1])
+            if r is True:
+                walk_sass(node[2])
+                return
+            if r is False:
+                if len(node) >= 4:
+                    walk_sass(node[3])
+                return
+        if hd == 'when' and len(node) >= 3:
+            r = eval_cond(node[1])
+            if r is False:
+                return
+            if r is True:
+                for ch in node[2:]:
+                    walk_sass(ch)
+                return
+        if hd == 'unless' and len(node) >= 3:
+            r = eval_cond(node[1])
+            if r is True:
+                return
+            if r is False:
+                for ch in node[2:]:
+                    walk_sass(ch)
+                return
+        if isinstance(hd, list) and len(hd) == 2 and hd[0] == 'unquote' and len(node) >= 2:
+            mac = symbol(hd[1])
+            nm = symbol(node[1])
+            if nm and not nm.startswith('&'):
+                if mac == 'def-mac' and not body_refused(node[2:]):
+                    done.add(nm)
+                elif mac == 'defalu-mac':
+                    for pre in ('', 'u'):
+                        for suf in _SASS128_ALU_SUFFIXES:
+                            done.add(pre + nm + suf)
+            return
+        for ch in node:
+            walk_sass(ch)
+
+    for path in tree.files(base, ['sass128-*.lisp']):
+        for f in tree.forms(path):
+            walk_sass(f)
+
+    return forms, done & set(forms)
+
+
+def sm86(tree, base, rule=None):
+    return _sass128(tree, base, rule, 'sm86')
+
+
+def sm89(tree, base, rule=None):
+    return _sass128(tree, base, rule, 'sm89')

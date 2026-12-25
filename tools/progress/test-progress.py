@@ -704,6 +704,66 @@ check('cbc auto rec_hosts multi', (ams['cbc']['rec_hosts'], ams['cbc']['tier']),
 check('wasm categorized as os_vm', ams['wasm']['category'], 'os_vm')
 shutil.rmtree(auto_root)
 
+# ---- Group 17/18 sync: unified arm/nvsass, declarative gx, deflayers ISAs, recpairs auto derivation,
+#      XSPE_CPU_HOST_NAMES, define-machine-entry, files.cmake os/ refs, step kernels, libc, xcc front ends
+g18_root = tree({
+    'src/isa/arm/cpuhost.cmake': 'set(XSPE_CPU_HOST_NAMES a64)\nset(XSPE_CPU_HOST_REC_FAMILY_a64 a64)\n',
+    'src/isa/arm/a32/gen/enc.lisp': '(defa32enc add-r "0" :set :a32)\n',
+    'src/isa/arm/a32/int.lisp': '(defa32 add-r (set-reg 0 1))\n',
+    'src/isa/arm/a64/gen/enc.lisp': '(defa64enc add-64 "0" :sail "aarch64_integer")\n',
+    'src/isa/arm/a64/int.lisp': '(defa64w add (w) (set-reg 0 1))\n',
+    'src/isa/arm/a64/package.lisp': '(defpackage :isa.a64)\n',
+    'src/isa/nvsass/model/sm53.lisp': '(in-package :isa.nvsass)\n(defmodel sm53 :isa nvsass :role :gpu)\n',
+    'src/isa/nvsass/model/sm86.lisp': '(in-package :isa.nvsass)\n(defmodel sm86 :isa nvsass :role :gpu)\n',
+    'src/isa/nvsass/model/sm89.lisp': '(in-package :isa.nvsass)\n(defmodel sm89 :isa nvsass :role :gpu)\n',
+    'src/isa/nvsass/gen/sm53-enc.lisp': '(defsm53enc iadd-r "0")\n',
+    'src/isa/nvsass/sm53-int.lisp': '(defsm53 iadd-r (set-reg 0 1))\n',
+    'src/isa/nvsass/gen/sm86-enc.lisp': '(defsm86enc sel-rr "0")\n(defsm86enc qmma "1")\n',
+    'src/isa/nvsass/gen/sm89-enc.lisp': '(defsm89enc sel-rr "0")\n(defsm89enc qmma "1")\n',
+    'src/isa/nvsass/sass128-int.lisp':
+        '(defmacro define-sass128-int (isa) `(progn (,defalu-mac sel (op)) ,@(when is-sm89 `((,def-mac qmma (op))))))\n',
+    'src/isa/gx/cmd.lisp': '(defgxcmd nop "00000000" "" nil)\n',
+    'src/isa/gx/regs.lisp': '(defbpreg bpmask #xFE () "mask" nil)\n',
+    'src/isa/demo_vid/pixel.lisp': '(in-package :isa.demo_vid)\n(deflayers picture (:layer bg) (:sprites obj))\n',
+    'src/isel/a64.lisp': '(define-isel-host :a64)\n',
+    'src/rec/emita64.lisp': '(defun e () 0)\n',
+    'src/rec/gena64.lisp': '(defun g () 0)\n',
+    'src/rec/a64.lisp': '(defun r () 0)\n',
+    'cmake/recpairs.cmake': 'set(XSPE_REC_NO_HOST_z80 a64)\nfunction(xspe_rec_auto_guests out root)\nendfunction()\n',
+    'src/core/step.lisp': '(in-package :core)\n(define-step s1 (32 a b) (+ a b))\n',
+    'src/core/crypto/sha256.lisp': '(in-package :core)\n(define-kernel sha256-blocks (h ea n) (s1 h ea))\n',
+    'src/core/crypto/crc-modes.lisp': '(in-package :core)\n(define-crc32 crc32-bytes s1 tbl 1)\n',
+    'src/lib/libc/string.lisp': '(in-package :libc)\n(deflibc memcpy () nil)\n',
+    'src/lib/libc/stdio.lisp': '(in-package :libc)\n(defcfun fopen () nil)\n',
+    'tools/xcc/src/ir.lisp': '(in-package :xcc)\n',
+    'tools/xcc/src/cgram.lisp': '(in-package :xcc)\n',
+    'tools/xcc/src/rsfront.lisp': '(in-package :xcc)\n',
+    'tools/xcc/rust/gram.lisp': '(in-package :xcc.rust)\n',
+    'tools/xcc/src/cxfront.lisp': '(in-package :xcc)\n',
+    'tools/xcc/cxx/gram.lisp': '(in-package :xcc.cxx)\n',
+    'src/os/myos/hle.lisp': '(in-package :os.myos)\n',
+    'src/sys/board/machine.cmake': 'set(XSPE_GUESTS arm demo_vid)\nset(XSPE_MACHINE_REC a64)\n',
+    'src/sys/board/files.cmake': 'include(${CMAKE_CURRENT_LIST_DIR}/../../os/myos/files.cmake)\n',
+    'src/sys/board/main.lisp': '(define-machine-entry)\n(define-layer-rows pic isa.demo_vid:picture (vram i i))\n',
+})
+g18_data = progress_mod.measure(g18_root)
+check('g18 unified arm a32+a64', (g18_data['isas']['arm']['done'], g18_data['isas']['arm']['total']), (2, 2))
+check('g18 unified nvsass sm53+sm86+sm89', (g18_data['isas']['nvsass']['done'], g18_data['isas']['nvsass']['total']), (4, 5))
+check('g18 declarative gx', (g18_data['isas']['gx']['done'], g18_data['isas']['gx']['total']), (2, 2))
+check('g18 deflayers isa', (g18_data['isas']['demo_vid']['kind'], g18_data['isas']['demo_vid']['done'], g18_data['isas']['demo_vid']['total']), ('gpu', 2, 2))
+check('g18 cpuhost XSPE_CPU_HOST_NAMES', [h['id'] for h in g18_data['hosts']['isel']['cpu'] if h['cpuhost']], ['a64'])
+check('g18 recpairs auto derivation', g18_data['machines']['board']['rec_hosts'], ['a64'])
+check('g18 board loader+video+os', (g18_data['machines']['board']['components']['loader'],
+                                    g18_data['machines']['board']['components']['video'],
+                                    g18_data['machines']['board']['components']['os']), (True, True, True))
+check('g18 files.cmake os layer', g18_data['os_layers']['myos']['used_by'], ['board'])
+check('g18 declarative counts', (g18_data['declarative']['deflayers'], g18_data['declarative']['layer_rows'],
+                                 g18_data['declarative']['steps'], g18_data['declarative']['kernels'],
+                                 g18_data['declarative']['libc_deflibc'], g18_data['declarative']['libc_defcfun'],
+                                 g18_data['declarative']['xcc_frontends']),
+      (1, 1, 1, ['crc32-bytes', 'sha256-blocks'], 1, 1, ['C', 'Rust', 'C++23']))
+shutil.rmtree(g18_root)
+
 shutil.rmtree(mroot)
 
 print('OK' if not bad else '%d failed' % bad)

@@ -12,7 +12,8 @@ of it. These are those forms, read as src/core and src/lib document them at the 
   DEFCOMMANDS and its DEFINSNs (core/commands.lisp)      a card's, drive's or unit's commands and answers
   DEFSOUNDCHIP, DEFVOICE, DEFVOICES (core/soundchip.lisp), DEFFM (dev/audio/fm)          a sound chip and its voices
   DEFINE-MACHINE-SOUND, DEFINE-SOUND-OUT (lib/sound.lisp)       a machine's chips, their clocks and the mix
-  DEFLAYERS (core/layers.lisp)       a picture of layers and sprites
+  DEFLAYERS (core/layers.lisp), DEFINE-LAYER-ROWS (lib/layerrows.lisp)  a picture of layers and sprites and a machine's row bindings
+  DEFINE-STEP, DEFINE-KERNEL (core/step.lisp)       unified step kernels (hashes, checksums, decompression)
   DEFUNIT (core/unit.lisp)           a processor beside the main one
   DEFSPACE (core/addrspace.lisp)     who placed what in an address space
 
@@ -62,7 +63,8 @@ SECTION = 'xspe machines'
 DEVICE = {'defdevice', 'defdevreg', 'define-device-access', 'define-quiet-reads'}
 COMMANDS = {'defcommands', 'define-commands', 'definsn'}
 SOUND = {'defsoundchip', 'defvoice', 'defvoices', 'deffm', 'define-machine-sound', 'define-sound-out'}
-READ = {'defbusmap', 'deflayers', 'defunit', 'defspace'} | DEVICE | COMMANDS | SOUND
+STEP = {'define-step', 'define-kernel'}
+READ = {'defbusmap', 'deflayers', 'define-layer-rows', 'defunit', 'defspace'} | DEVICE | COMMANDS | SOUND | STEP
 MAKER = re.compile(r'\bnintendo\b', re.I)   # a name that says the maker's is left out: the folder's alone stands
 KNOWN = re.compile(r'\((?:' + '|'.join(sorted(READ - {'definsn'})) + r')(?![^\s()])', re.I)
 # Common Lisp's own definers: code, not a declaration of a machine
@@ -504,6 +506,12 @@ def map_rows(page, d, bits, lines, notes):
             page.odd(d, line)
             continue
         above, beside = notes[n][2:] if n < len(notes) else ('', '')
+        if gx.is_sym(line[0], ':lines'):
+            src_map = said(line[1])
+            picks = [said(x) for x in line[2:]]
+            out.append(Row(f'lines of {src_map}', None, None, None, {':lines-from': line[1], ':lines-pick': line[2:]},
+                           1, 0, line, above, beside))
+            continue
         name, test = said(line[0]), None
         if isinstance(line[1], list) and gx.is_sym(line[1][0] if line[1] else None, ':decode'):
             mask, value = (page.value(x) or 0 for x in (line[1] + [0, 0])[1:3])
@@ -537,7 +545,8 @@ def answers(row, way):
     p = row.props
     if low(p.get(':access', '')) == (':wo' if way == ':read' else ':ro'):
         return False
-    return yes(p.get(':ram')) or (yes(p.get(':rom')) and way == ':read') or \
+    return yes(p.get(':ram')) or yes(p.get(':map')) or yes(p.get(':lines-from')) or \
+        (yes(p.get(':rom')) and way == ':read') or \
         (not yes(p.get(':rom')) and (yes(p.get(':value')) or yes(p.get(way))))
 
 
@@ -611,7 +620,9 @@ def map_facts(page, d, prefix, options, bits):
         t = bus_names(page, name)
         for k, v in words:
             say = {':bits': f'{said(v)} address bits', ':width': f'{said(v)} bits wide',
-                   ':sizes': f'accesses of {", ".join(map(said, v)) if isinstance(v, list) else said(v)} bits'}.get(k)
+                   ':sizes': f'accesses of {", ".join(map(said, v)) if isinstance(v, list) else said(v)} bits',
+                   ':translate': f'translated by {code(v)}',
+                   ':none': f'refuses {code(v)}'}.get(k)
             t += ', ' + (say or (AROUND[k].format(code(v)) if k in AROUND else page.odd(d, gx.Sym(k), v)))
         by.append(t)
     rows.append(('Reached by', '<br>'.join(by)))
@@ -646,10 +657,18 @@ def map_facts(page, d, prefix, options, bits):
         rows.append(('An access made in halves', f'ends after the first where {code(o[":stop"])}'))
     if ':state' in o:
         rows.append(('State', f'{code(o[":state"])}, its window compared in place'))
+    if yes(o.get(':lanes')):
+        rows.append(('Lanes', 'byte-lane masks select which bytes of a word are written'))
+    if ':translate' in o:
+        rows.append(('Address translation', code(o[':translate'])))
+    if ':none' in o:
+        rows.append(('Refused accesses', code(o[':none'])))
+    if ':there' in o:
+        rows.append(('Present predicate', code(o[':there'])))
     kit = [f'{gx.Sym(k)} {code(o[k])}' for k in (':peek', ':rom-p', ':flat') if k in o]
     rows.append(('For the kit besides', '; '.join(kit)))
     known = {':for', ':bits', ':mask', ':sizes', ':order', ':width', ':access', ':aligned', ':default', ':open', ':let',
-             ':stop', ':state', ':peek', ':rom-p', ':flat', ':fetch'}
+             ':stop', ':state', ':lanes', ':translate', ':none', ':there', ':peek', ':rom-p', ':flat', ':fetch'}
     rest += [page.odd(d, gx.Sym(k), v) for k, v in opts if k not in known]
     rows.append(('Besides', '<br>'.join(rest)))
     return facts(rows)
@@ -657,6 +676,8 @@ def map_facts(page, d, prefix, options, bits):
 
 def row_address(r, bits):
     digits = (bits + 3) // 4
+    if ':lines-from' in r.props:
+        return '<i>copied</i>', ''
     if r.hi is None:
         return code(*r.lisp[1:3]), ''
     if r.test:
@@ -678,6 +699,13 @@ def row_what(page, d, r):
 
     def take(k):
         return p.pop(k, None)
+    if yes(p.get(':lines-from')):
+        src_map = take(':lines-from')
+        picks = take(':lines-pick') or []
+        out.append(f'rows from map {page.link("map", said(src_map))}: ' + ', '.join(code(x) for x in picks))
+    if yes(p.get(':map')):
+        sub_map = take(':map')
+        out.append(f'delegates to map {page.link("map", said(sub_map))}')
     for k, what in ((':ram', 'RAM'), (':rom', 'ROM')):
         if yes(p.get(k)):
             place = take(k)
@@ -1121,7 +1149,8 @@ def commands_section(page, d):
     made = [c for c in folder.of('define-commands') if low(c.name) == low(name)]
     for c in made:
         page.text(words_table(page, c, c.f[2:], [(':run', 'A command is run by'), (':takes', 'Its items are counted by'),
-                                                (':item', 'An item is taken by'), (':take', 'The stream is taken by')]))
+                                                (':item', 'An item is taken by'), (':take', 'The stream is taken by'),
+                                                (':release', 'Released by')]))
     page.add(f'<h4>Codes of {esc(name)}</h4>'
              '<table class="fields"><tr><th>Code</th><th>Command</th><th>What</th><th>Items after it</th></tr>',
              '</table>', table)
@@ -1163,6 +1192,12 @@ VOICE = {
     ':branch': 'on a branch:',
     ':pulse': 'a pulse on {0} for the voices after it',
     ':keep': '{0} is the level now, for a mixer',
+    ':send': 'sends {1} to {0}',
+    ':and': '{0} is the bitwise AND of',
+    ':gain': 'gain by {0}',
+    ':reflect': 'reverb reflection into {0}',
+    ':taps': 'reverb comb taps into {0}',
+    ':allpass': 'reverb allpass on {0} with gain {1}',
     ':do': 'the rest of the chip: {0}',
     ':square': 'level: {1} while {0}, else its negative',
     ':on-off': 'level: {1} while {0}, else 0',
@@ -1177,7 +1212,7 @@ def voice_line(page, d, line):
         return page.odd(d, line)
     word, args = low(line[0]), line[1:]
     second = low(args[1]) if len(args) > 1 and key_p(args[1]) else ''
-    say = VOICE.get(f'{word} {second}') or (VOICE.get(word) if not second else None)
+    say = VOICE.get(f'{word} {second}') or VOICE.get(word)
     if say is None:
         return page.odd(d, line)
     if word == ':branch':
@@ -1313,7 +1348,8 @@ def fm_section(page, d):
     page.text(page.heading(d, 'FM operators', d.name, anchor('fm', d.name)) + f'<p>Channels and operators: {code(f[2])}.</p>' +
               words_table(page, d, f[3:], [
                   (':algorithm', 'How they are connected'), (':feedback', 'Operator 0 on itself'), (':phase', 'Phase, step, shift'),
-                  (':level', 'Level, envelope, silent from'), (':envelope', 'Envelope')], pairs=False))
+                  (':wave', 'Waveform'), (':level', 'Level, envelope, silent from'), (':envelope', 'Envelope'),
+                  (':envelope-while', 'Envelope steps while'), (':gate', 'Gate')], pairs=False))
 
 
 def machine_sound_section(page, d):
@@ -1434,6 +1470,71 @@ def layers_section(page, d):
                   words_table(page, d, rest, LAYER + [(':let', many)], pairs=False))
 
 
+def layer_rows_section(page, d):
+    """DEFINE-LAYER-ROWS (src/lib/layerrows.lisp): a machine's or device's binding to a DEFLAYERS picture."""
+    f = d.f
+    pic_sym = said(f[2]) if len(f) > 2 else ''
+    m = re.match(r'(?:isa\.)?([\w-]+)::?(.*)', low(pic_sym))
+    pic_link = page.link('picture', m[2], pic_sym) if m else code(pic_sym)
+    now_size = ''
+    rows = []
+    for item in f[3:]:
+        if not isinstance(item, list) or not item:
+            continue
+        if gx.is_sym(item[0], ':now'):
+            now_size = f'{code(item[1])} x {code(item[2])}' if len(item) >= 3 else code(*item[1:])
+            continue
+        bname = said(item[0])
+        var = said(item[1]) if len(item) > 1 else ''
+        expr = item[2] if len(item) > 2 else []
+        props, _ = plist(item[3:]) if len(item) > 3 else ([], [])
+        p = dict(props)
+        extra = []
+        if ':page' in p:
+            extra.append(f'page {code(p[":page"])}')
+        if ':marks' in p:
+            extra.append(f'marks {code(p[":marks"])}')
+        rows.append(f'<tr><td><code>{esc(bname)}</code></td><td><code>{esc(var)}</code></td>'
+                    f'<td>{code(expr)}</td><td>{", ".join(extra)}</td></tr>')
+    head_html = page.heading(d, 'Layer rows', d.name, anchor('layer-rows', d.name)) + facts([
+        ('Picture', pic_link),
+        ('Active size', now_size),
+    ])
+    if rows:
+        page.add(head_html + '<table class="fields"><tr><th>Binding</th><th>Index</th><th>Form</th><th>Tracking</th></tr>',
+                 '</table>', rows)
+    else:
+        page.text(head_html)
+
+
+# ---- unified step kernels ----------------------------------------------------------------------------------------------
+
+def step_section(page, d):
+    """DEFINE-STEP (src/core/step.lisp): a pure word-lane step matched against host DEFINSNs at build time."""
+    f = d.f
+    sig = f[2] if len(f) > 2 and isinstance(f[2], list) else []
+    width = said(sig[0]) if sig else ''
+    params = ', '.join(code(x) for x in sig[1:]) if len(sig) > 1 else ''
+    body = [x for x in f[3:] if not isinstance(x, gx.Str)]
+    doc = str(f[3]) if len(f) > 3 and isinstance(f[3], gx.Str) else ''
+    page.text(page.heading(d, 'Step', d.name, anchor('step', d.name)) + (f'<p>{esc(doc)}</p>' if doc else '') +
+              facts([('Word width', f'{width} bits' if width else ''),
+                     ('Parameters', params),
+                     ('Body', code(*body, limit=260) if body else '')]))
+
+
+def kernel_section(page, d):
+    """DEFINE-KERNEL (src/core/step.lisp): a host-neutral kernel whose steps are lowered to host instructions."""
+    f = d.f
+    params = f[2] if len(f) > 2 and isinstance(f[2], list) else []
+    body = [x for x in f[3:] if not isinstance(x, gx.Str)]
+    doc = str(f[3]) if len(f) > 3 and isinstance(f[3], gx.Str) else ''
+    steps = sorted(n for n in names_called(body) if page.book.find(page.folder, 'step', n))
+    page.text(page.heading(d, 'Kernel', d.name, anchor('kernel', d.name)) + (f'<p>{esc(doc)}</p>' if doc else '') +
+              facts([('Parameters', ', '.join(code(x) for x in params)),
+                     ('Steps used', ', '.join(page.link('step', s) for s in steps))]))
+
+
 # ---- units, spaces -----------------------------------------------------------------------------------------------------
 
 def unit_section(page, d):
@@ -1461,7 +1562,9 @@ def unit_section(page, d):
     page.text(page.heading(d, 'Unit', d.name, anchor('unit', d.name)) + words_table(page, d, d.f[2:], [
         (':isa', isa), (':cpu', 'State'), (':step', 'One instruction'), (':code', program), (':memory', memory),
         (':registers', registers), (':ran', 'Instructions run'), (':pages', 'Guest memory for the way there and back'),
-        (':lost', 'When the other processor is lost')]))
+        (':lost', 'When the other processor is lost'), (':clock', 'Clock'), (':window', 'Window, clocks'),
+        (':span', 'Runs a window by'), (':idle', 'Idle while'), (':apart', 'Runs on a thread of its own while'),
+        (':leaves', 'Events left for the machine')]))
 
 
 WHO = {':fixed': 'the hardware or the program\'s file', ':told': 'the system, which tells the guest', ':ours': 'the kit',
@@ -1503,6 +1606,8 @@ KINDS = (('map', 'Address maps', ('defbusmap',)), ('device', 'Devices', ('defdev
          ('sound', 'Sound', ('define-machine-sound', 'define-sound-out')), ('chip', 'Sound chips', ('defsoundchip',)),
          ('voice', 'Voices', ('defvoice',)), ('voices', 'Voices together', ('defvoices',)),
          ('fm', 'FM operators', ('deffm',)), ('picture', 'Pictures', ('deflayers',)),
+         ('layer-rows', 'Layer rows', ('define-layer-rows',)),
+         ('step', 'Steps', ('define-step',)), ('kernel', 'Step kernels', ('define-kernel',)),
          ('unit', 'Units', ('defunit',)), ('space', 'Address spaces', ('defspace',)))
 LEGEND = {
     'map': '<p>In the code <code>a</code> is the address, <code>off</code> the offset in the row, <code>bytes</code> the access\'s '
@@ -1528,7 +1633,7 @@ class Book:
     def find(self, folder, kind, name):
         heads = next((h for k, _, h in KINDS if k == kind), ())
         near = self.tree.near(folder)
-        for f in near + [f for f in self.tree.folders.values() if f not in near and kind == 'chip']:
+        for f in near + [f for f in self.tree.folders.values() if f not in near and kind in ('chip', 'picture', 'step')]:
             if any(low(d.name) == low(name) for d in f.of(*heads)):
                 return f
         return None
@@ -1613,7 +1718,9 @@ class Book:
                     numbers['commands'] += commands_section(page, d)
                 else:
                     {'sound': machine_sound_section, 'chip': chip_section, 'voice': voice_section, 'voices': voices_section,
-                     'fm': fm_section, 'picture': layers_section, 'unit': unit_section, 'space': space_section}[k](page, d)
+                     'fm': fm_section, 'picture': layers_section, 'layer-rows': layer_rows_section,
+                     'step': step_section, 'kernel': kernel_section, 'unit': unit_section,
+                     'space': space_section}[k](page, d)
             numbers[k] = len(ds)
         stray = [d for d in folder.of('defdevreg', 'define-device-access') if low(d.name) not in self.devs[folder.rel]]
         stray += [d for d in folder.of('define-commands') if low(d.name) not in {c.name for c in folder.of('defcommands')}]
@@ -1722,7 +1829,8 @@ def index_page(book, made, failed):
         n = f.numbers
         cells = [f'{n[a]} <small>({n[b]})</small>' if n[b] else '' for a, b, _ in counts]
         more = [f'{n[k]} {t.lower() if n[k] != 1 else t.lower()[:-1]}' for k, t in
-                (('sound', 'sounds'), ('chip', 'sound chips'), ('voice', 'voices'), ('picture', 'pictures'), ('unit', 'units'),
+                (('sound', 'sounds'), ('chip', 'sound chips'), ('voice', 'voices'), ('picture', 'pictures'),
+                 ('layer-rows', 'layer rows'), ('step', 'steps'), ('kernel', 'kernels'), ('unit', 'units'),
                  ('space', 'address spaces')) if n[k]]
         bad = len(f.unread) + len(f.odd)
         return (f'<tr><td><a href="{f.out}/">{esc(f.title)}</a></td>' + ''.join(f'<td>{c}</td>' for c in cells) +
@@ -1742,7 +1850,8 @@ def index_page(book, made, failed):
     body = (f'<h1>{SECTION}</h1><p>What xspe\'s sources declare of each machine\'s hardware, read here from the forms that its '
             'code is made of: the address maps (<code>DEFBUSMAP</code>), the devices\' registers (<code>DEFDEVICE</code>), the '
             'commands of cards and units (<code>DEFCOMMANDS</code>), the sound (<code>DEFSOUNDCHIP</code>, <code>DEFVOICE</code>, '
-            '<code>DEFINE-MACHINE-SOUND</code>), the picture (<code>DEFLAYERS</code>), units (<code>DEFUNIT</code>) and address '
+            '<code>DEFINE-MACHINE-SOUND</code>), the pictures (<code>DEFLAYERS</code>, <code>DEFINE-LAYER-ROWS</code>), '
+            'unified step kernels (<code>DEFINE-STEP</code>, <code>DEFINE-KERNEL</code>), units (<code>DEFUNIT</code>) and address '
             'spaces (<code>DEFSPACE</code>). A shared chip has a page of its own, which the machines link. The numbers in brackets '
             'are the maps, devices and sets. How far each machine is otherwise: the <a href="../xspe-progress/">progress map</a>; '
             'what its software calls: the <a href="../xspe-hooks/">hooks</a>.</p>')
@@ -1812,7 +1921,8 @@ def build(site, xspe):
     return (f'{n} machines, {len(made) - n} shared parts: {tot["map"]} address maps of {tot["rows"]} rows, '
             f'{tot["device"]} devices of '
             f'{tot["regs"]} registers, {tot["commands"]} sets of commands, {tot["chip"]} sound chips, {tot["voice"]} voices, '
-            f'{tot["sound"]} machine sounds, {tot["picture"]} pictures, {tot["unit"]} units, {tot["space"]} address spaces; '
+            f'{tot["sound"]} machine sounds, {tot["picture"]} pictures, {tot["layer-rows"]} layer rows, '
+            f'{tot["step"]} steps, {tot["kernel"]} kernels, {tot["unit"]} units, {tot["space"]} address spaces; '
             f'{len(odd)} not read'), failed
 
 

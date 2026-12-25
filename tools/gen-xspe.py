@@ -3203,6 +3203,79 @@ def load_sys():
     return mod
 
 
+def libc_and_xcc(site, xspe):
+    """Discover built-in Lisp-declared C library (src/lib/libc/) and xcc language front ends (tools/xcc/)
+    lowered through the shared IR, writing libc/index.html when src/lib/libc exists -> HTML section for index."""
+    rows = []
+    libc_dir = os.path.join(xspe, 'src', 'lib', 'libc')
+    if os.path.isdir(libc_dir):
+        mods = []
+        tot_libc = tot_cfun = 0
+        for name in sorted(os.listdir(libc_dir)):
+            if not name.endswith('.lisp'):
+                continue
+            path = os.path.join(libc_dir, name)
+            text = open(path, encoding='utf-8', errors='replace').read()
+            first = text.split('\n', 1)[0]
+            desc = re.sub(r'^;+\s*\S+\.lisp\s*-\s*', '', first).strip() if first.startswith(';') else ''
+            dl = re.findall(r'(?mi)^\s*\(deflibc\s+([^\s(),`]+)', text)
+            dc = re.findall(r'(?mi)^\s*\(defcfun\s+([^\s(),`]+)', text)
+            if not dl and not dc:
+                continue
+            tot_libc += len(dl)
+            tot_cfun += len(dc)
+            mods.append((name, dl, dc, desc))
+        if mods:
+            readme, _ = readme_html(libc_dir, 'lib/libc')
+            src_base = f'{REPO}/blob/{site.commit or "main"}/src/lib/libc'
+            mrows = []
+            for name, dl, dc, desc in mods:
+                names_html = ', '.join(f'<code>{html.escape(x)}</code>' for x in (dl + dc)[:18])
+                if len(dl) + len(dc) > 18:
+                    names_html += f' ... (+{len(dl) + len(dc) - 18})'
+                mrows.append(
+                    f'<tr><td><a class="src" href="{src_base}/{html.escape(name)}">{html.escape(name)}</a></td>'
+                    f'<td>{len(dl)}</td><td>{len(dc)}</td><td>{html.escape(desc)}</td><td>{names_html}</td></tr>')
+            lbody = (f'<h1>Built-in C library (<code>src/lib/libc/</code>)</h1>\n'
+                     f'<p>Lisp-declared ISO C and POSIX library built into <code>xcc</code> and shared with HLE: '
+                     f'{tot_libc} <code>deflibc</code> and {tot_cfun} <code>defcfun</code> declarations across '
+                     f'{len(mods)} files. <a href="{REPO}/tree/{site.commit or "main"}/src/lib/libc">src/lib/libc</a></p>\n'
+                     f'<table class="fields"><tr><th>File</th><th>deflibc</th><th>defcfun</th><th>What</th>'
+                     f'<th>Functions</th></tr>{"".join(mrows)}</table>')
+            if readme and len((lbody + readme).encode('utf-8')) < PAGE_MAX:
+                lbody += f'\n<h2>README</h2>\n{readme}'
+            site.page('libc/index.html', 'src/lib/libc', [], lbody)
+            rows.append(f'<tr><td><a href="libc/">Built-in C library (<code>src/lib/libc/</code>)</a></td>'
+                        f'<td>{tot_libc + tot_cfun}</td>'
+                        f'<td>{tot_libc} <code>deflibc</code> + {tot_cfun} <code>defcfun</code> across '
+                        f'{len(mods)} header modules, built into <code>xcc</code> and shared with HLE</td></tr>')
+
+    xcc_src = os.path.join(xspe, 'tools', 'xcc', 'src')
+    if os.path.isfile(os.path.join(xcc_src, 'ir.lisp')):
+        frontends = []
+        if os.path.isfile(os.path.join(xcc_src, 'cgram.lisp')) or os.path.isfile(os.path.join(xcc_src, 'lctype.lisp')):
+            frontends.append(('C', 'tools/xcc/src', 'C23 grammar, parser, checker and lowering'))
+        if os.path.isfile(os.path.join(xcc_src, 'rsfront.lisp')) and os.path.isdir(os.path.join(xspe, 'tools', 'xcc', 'rust')):
+            frontends.append(('Rust', 'tools/xcc/rust', 'Rust parser, borrow checker and lowering'))
+        if os.path.isfile(os.path.join(xcc_src, 'cxfront.lisp')) and os.path.isdir(os.path.join(xspe, 'tools', 'xcc', 'cxx')):
+            frontends.append(('C++23', 'tools/xcc/cxx', 'C++23 parser, checker and lowering'))
+        for lang, rel, what in frontends:
+            nfiles = sum(1 for f in os.listdir(os.path.join(xspe, rel)) if f.endswith('.lisp'))
+            url = f'{REPO}/tree/{site.commit or "main"}/{rel}'
+            rows.append(f'<tr><td><a href="{html.escape(url)}">xcc: {html.escape(lang)} front end</a></td>'
+                        f'<td>{nfiles} files</td>'
+                        f'<td>{html.escape(what)}, lowered through the shared IR (<code>tools/xcc/src/ir.lisp</code>) to '
+                        f'<a href="cbc/">cbc</a></td></tr>')
+
+    if not rows:
+        return ''
+    return ('<h2 id="xcc">Compiler front ends &amp; built-in C library</h2>\n'
+            '<p><code>tools/xcc/</code> lowers C, Rust and C++23 through one shared IR to <a href="cbc/">cbc</a>, '
+            'with the C standard library declared once in Lisp (<code>src/lib/libc/</code>).</p>\n'
+            '<table class="fields"><tr><th>Component</th><th>Size</th><th>What</th></tr>'
+            + ''.join(rows) + '</table>')
+
+
 def main(argv):
     if not argv or len(argv) > 2:
         print(__doc__.split('\n\n')[1], file=sys.stderr)
@@ -3257,6 +3330,7 @@ def main(argv):
                 url = f'{REPO}/blob/{commit or "main"}/src/{rel}'
                 device_rows.append(f'<li>{family} / <a href="{html.escape(url)}">{name}</a></li>')
     devices = '<h2>Device models</h2><ul>' + ''.join(device_rows) + '</ul>' if device_rows else ''
+    xcc_html = libc_and_xcc(site, xspe)
     sys_html = ''
     if sysgen is not None:
         srows, sfailed = sysgen.build(site, xspe)
@@ -3281,7 +3355,7 @@ def main(argv):
             f'the rows of the generated tables (gen/). Not read: shown with their Lisp alone, each model\'s page says '
             f'why.</p>\n'
             f'<table class="fields"><tr><th>Model</th><th>Definitions</th><th>Encodings</th><th>Table entries</th>'
-            f'<th>Not read</th><th>What</th></tr>{"".join(rows)}</table>\n{devices}{sys_html}')
+            f'<th>Not read</th><th>What</th></tr>{"".join(rows)}</table>\n{devices}{xcc_html}{sys_html}')
     site.page('index.html', TITLE, [], body)
     if os.environ.get('GEN_XSPE_STATS'):
         with open(os.environ['GEN_XSPE_STATS'], 'w', encoding='utf-8') as fh:

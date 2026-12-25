@@ -175,9 +175,21 @@ cat > "$t/os/xbox/gen/exports.lisp" <<'EOF'
 (defxdll "xmem.dll" ("XMemFree" 7 :ret :void :args ((address :addr))) ("XMemPeek" nil :ret :i32 :args ()))
 (defxhle "xmem.dll" "XMemFree" (mem-free address))
 EOF
+mkdir -p "$t/os/ps1/bios"
+cat > "$t/os/ps1/svc.lisp" <<'EOF'
+(in-package :os.ps1)
+(defsvc-decl #x001 sys-enter-critical-section "EnterCriticalSection" :ret :u32 :args ())
+(defsvc-decl #xA00 a-open "open" :ret :u32 :args ((a0 :u32) (a1 :u32)))
+(defsvc-decl #xA01 a-lseek "lseek" :ret :u32 :args ((a0 :u32) (a1 :u32) (a2 :u32)))
+EOF
+cat > "$t/os/ps1/bios/calls.lisp" <<'EOF'
+(in-package :os.ps1)
+(defbios :a "open" (ret (bios-open a0 a1)))
+(defps1-sc "EnterCriticalSection" (ret 1))
+EOF
 python3 tools/gen-xspe-hooks.py "$tmp/typed" "$tmp/site3/manual/xspe-hooks" > "$tmp/log3" 2>&1 ||
     { cat "$tmp/log3"; fail "typed declarations"; }
-grep -q '; 10 prototypes, 2 with the types. names$' "$tmp/log3" || { cat "$tmp/log3"; fail "not 10 prototypes, 2 typed"; }
+grep -q '; 13 prototypes, 2 with the types. names$' "$tmp/log3" || { cat "$tmp/log3"; fail "not 13 prototypes, 2 typed"; }
 o="$tmp/site3/manual/xspe-hooks"
 n="$o/horizon-nvn"
 grep -q '<code><a[^>]*>' "$n/cmd.html" && fail "void is linked"
@@ -205,6 +217,12 @@ grep -q 'sys_fs_read</code></td><td>sc r11=802</td><td><code>s32 (u32 fd, out u6
     "$o/ps3/lv2_syscalls.html" || fail "a DEFLV2 by name isn't its declaration's number and prototype"
 grep -q 'XMemFree</code></td><td>7</td><td><code>void (addr address)</code></td><td>implemented' "$o/xsx/xmem.dll.html" ||
     fail "an Xbox Series hook hasn't the export table's prototype"
+grep -q 'open</code></td><td>A0h t1=0x00</td><td><code>u32 (u32 a0, u32 a1)</code></td><td>implemented' "$o/ps1-bios/A0h.html" ||
+    fail "a modern DEFBIOS by name isn't its svc.lisp declaration's number and prototype"
+grep -q 'lseek</code></td><td>A0h t1=0x01</td><td><code>u32 (u32 a0, u32 a1, u32 a2)</code>' "$o/ps1-bios/A0h.html" ||
+    fail "an unimplemented PS1 svc.lisp entry isn't listed under No HLE"
+grep -q 'EnterCriticalSection</code></td><td>SYS r4=0x01</td><td><code>u32 ()</code></td><td>stub: answers 1' "$o/ps1-bios/SYS.html" ||
+    fail "DEFPS1-SC isn't read"
 python3 tools/check-site.py "$tmp/site3" > "$tmp/check3" || { cat "$tmp/check3"; fail "check-site.py fails the typed pages"; }
 python3 - "$o" <<'EOF' || fail "a link to a type goes nowhere"
 import glob, re, sys

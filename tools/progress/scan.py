@@ -301,9 +301,9 @@ def _isa_groups(tree, base, rule, forms, groups):
     return {n: out[n] for n in forms}
 
 
-def measure_isa(tree, name, rule):
+def measure_isa(tree, name, rule, base=None):
     """one ISA: {'forms': [...], 'done': set, 'groups': {form: group}}; forms in table order"""
-    base = 'src/' + tree.sources.isas.get(name, 'isa/' + name)
+    base = base or ('src/' + tree.sources.isas.get(name, 'isa/' + name))
     if rule.get('custom'):
         import custom
         forms, done = getattr(custom, rule['custom'])(tree, base, rule)
@@ -368,16 +368,19 @@ def auto_kind(tree, name):
     role = tree.sources.roles.get(name)
     if role in ('cpu', 'gpu', 'dsp', 'vm', 'api'):
         return role
-    readme_first = (tree.text(base + '/README.md').splitlines()[:2])
+    readme_first = (tree.text(base + '/README.md').splitlines()[:6])
     pkg_first = (tree.text(base + '/package.lisp').splitlines()[:3])
     text = (' '.join(readme_first + pkg_first) + ' ' + name).lower()
     for _, path in tree.sources.models.get(name, ()):
         text += ' ' + tree.text('src/' + path).lower()
     if any(w in text for w in ('tensor processing', 'systolic', 'digital signal', ' dsp ', 'dsp\n', 'dsp,')) or name == 'tpu':
         return 'dsp'
-    if any(w in text for w in ('shader isa', 'gpu', 'graphics processor', 'rasterizer', '2d engine', '3d engine')):
+    if any(w in text for w in ('shader isa', 'gpu', 'graphics processor', 'rasterizer', '2d engine', '3d engine',
+                               'deflayers', 'layers and sprites', 'picture of', 'arcade board picture',
+                               'video display', 'frame buffer', 'screen draws', 'vector screen',
+                               'gate array', 'video ula', 'television interface', 'scanout')):
         return 'gpu'
-    if any(w in text for w in ('bytecode', 'virtual machine', 'esoteric', 'brainfuck', 'malbolge')) or name in ('bf', 'malbolge'):
+    if any(w in text for w in ('bytecode', 'virtual machine', 'esoteric')) or name in ('bf', 'malbolge'):
         return 'vm'
     if any(w in text for w in ('graphics api', 'command buffer', 'shader ir')):
         return 'api'
@@ -470,6 +473,30 @@ def auto_measure_isa(tree, name):
             return {'forms': forms, 'done': done, 'groups': groups, 'auto': 'def:' + ','.join(insn_heads),
                     'kind': auto_kind(tree, name)}
 
+    # Strategy B2: declarative layered picture ISAs (DEFLAYERS: layers & sprites declared in one form)
+    if 'deflayers' in head_forms:
+        forms, done, groups = [], set(), {}
+        for p, f in head_forms['deflayers']:
+            pic = symbol(f[1]) if len(f) > 1 else 'picture'
+            added = False
+            for item in f[2:]:
+                if isinstance(item, list) and len(item) >= 2 and item[0] in (':layer', ':sprites'):
+                    part = symbol(item[1]) or str(item[1])
+                    tag = '%s:%s' % (pic, part)
+                    if tag not in groups:
+                        forms.append(tag)
+                        groups[tag] = item[0].lstrip(':')
+                        done.add(tag)
+                        added = True
+            if not added and pic and pic not in groups:
+                forms.append(pic)
+                groups[pic] = ''
+                done.add(pic)
+        if forms:
+            if len(set(groups.values())) <= 1:
+                groups = {f: '' for f in forms}
+            return {'forms': forms, 'done': done, 'groups': groups, 'auto': 'deflayers', 'kind': 'gpu'}
+
     # Strategy C: direct opcode dispatch in exec.lisp / sem.lisp / alu.lisp (defun & defmacro case/ecase/cond)
     forms, done, groups = [], set(), {}
     target_files = [p for p in files if os.path.basename(p) in ('exec.lisp', 'sem.lisp', 'alu.lisp')]
@@ -542,9 +569,25 @@ def measure_isas(tree, rules):
     out = {}
     for name in sorted(tree.sources.isas):
         rule = rules.get(name)
-        # A family can absorb formerly independent instruction sets. Keep
-        # each model's operation namespace (e.g. both have an ADD).
+        isa_dir = tree.sources.isas.get(name, 'isa/' + name)
+        # A family can absorb formerly independent instruction sets as models (e.g. nvmme -> mme, mme2;
+        # nvsass -> sm53, sm86, sm89) or subdirectories (e.g. arm -> a32/, a64/). Keep each sub-ISA's
+        # operation namespace (e.g. both have an ADD).
         models = sorted({m for m, _ in tree.sources.models[name] if m in rules})
+        subdirs = sorted(d for d in tree.dirs('src/' + isa_dir) if d in rules)
+        if not rule and len(subdirs) > 1:
+            forms, done, groups = [], set(), {}
+            for sub_name in subdirs:
+                sub = measure_isa(tree, sub_name, rules[sub_name], base='src/%s/%s' % (isa_dir, sub_name))
+                for op in sub['forms']:
+                    key = sub_name + '/' + op
+                    forms.append(key)
+                    groups[key] = sub_name
+                    if op in sub['done']:
+                        done.add(key)
+            out[name] = dict(forms=forms, done=done, groups=groups, kind=auto_kind(tree, name),
+                             auto='sub-isas ' + ', '.join(subdirs))
+            continue
         if not rule and len(models) > 1:
             forms, done, groups = [], set(), {}
             for model in models:
