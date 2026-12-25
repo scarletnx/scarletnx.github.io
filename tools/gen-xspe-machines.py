@@ -508,7 +508,6 @@ def map_rows(page, d, bits, lines, notes):
         above, beside = notes[n][2:] if n < len(notes) else ('', '')
         if gx.is_sym(line[0], ':lines'):
             src_map = said(line[1])
-            picks = [said(x) for x in line[2:]]
             out.append(Row(f'lines of {src_map}', None, None, None, {':lines-from': line[1], ':lines-pick': line[2:]},
                            1, 0, line, above, beside))
             continue
@@ -1475,7 +1474,15 @@ def layer_rows_section(page, d):
     f = d.f
     pic_sym = said(f[2]) if len(f) > 2 else ''
     m = re.match(r'(?:isa\.)?([\w-]+)::?(.*)', low(pic_sym))
-    pic_link = page.link('picture', m[2], pic_sym) if m else code(pic_sym)
+    if m:
+        pkg, pic_name = m[1], m[2]
+        target = page.book.tree.folders.get(f'isa/{pkg}') or page.book.tree.folders.get(pkg)
+        if target and any(low(x.name) == low(pic_name) for x in target.of('deflayers')):
+            pic_link = f'<a href="{page.book.href(page.folder, target, "picture", pic_name)}"><code>{esc(pic_sym)}</code></a>'
+        else:
+            pic_link = page.link('picture', pic_name, pic_sym)
+    else:
+        pic_link = code(pic_sym)
     now_size = ''
     rows = []
     for item in f[3:]:
@@ -1494,6 +1501,8 @@ def layer_rows_section(page, d):
             extra.append(f'page {code(p[":page"])}')
         if ':marks' in p:
             extra.append(f'marks {code(p[":marks"])}')
+        if ':copies' in p:
+            extra.append(f'copies {code(p[":copies"])}')
         rows.append(f'<tr><td><code>{esc(bname)}</code></td><td><code>{esc(var)}</code></td>'
                     f'<td>{code(expr)}</td><td>{", ".join(extra)}</td></tr>')
     head_html = page.heading(d, 'Layer rows', d.name, anchor('layer-rows', d.name)) + facts([
@@ -1515,10 +1524,10 @@ def step_section(page, d):
     sig = f[2] if len(f) > 2 and isinstance(f[2], list) else []
     width = said(sig[0]) if sig else ''
     params = ', '.join(code(x) for x in sig[1:]) if len(sig) > 1 else ''
-    body = [x for x in f[3:] if not isinstance(x, gx.Str)]
-    doc = str(f[3]) if len(f) > 3 and isinstance(f[3], gx.Str) else ''
+    doc = str(f[3]) if len(f) > 4 and isinstance(f[3], gx.Str) else ''
+    body = f[4:] if doc else f[3:]
     page.text(page.heading(d, 'Step', d.name, anchor('step', d.name)) + (f'<p>{esc(doc)}</p>' if doc else '') +
-              facts([('Word width', f'{width} bits' if width else ''),
+              facts([('Word width', f'{esc(width)} bits' if width else ''),
                      ('Parameters', params),
                      ('Body', code(*body, limit=260) if body else '')]))
 
@@ -1527,8 +1536,8 @@ def kernel_section(page, d):
     """DEFINE-KERNEL (src/core/step.lisp): a host-neutral kernel whose steps are lowered to host instructions."""
     f = d.f
     params = f[2] if len(f) > 2 and isinstance(f[2], list) else []
-    body = [x for x in f[3:] if not isinstance(x, gx.Str)]
-    doc = str(f[3]) if len(f) > 3 and isinstance(f[3], gx.Str) else ''
+    doc = str(f[3]) if len(f) > 4 and isinstance(f[3], gx.Str) else ''
+    body = f[4:] if doc else f[3:]
     steps = sorted(n for n in names_called(body) if page.book.find(page.folder, 'step', n))
     page.text(page.heading(d, 'Kernel', d.name, anchor('kernel', d.name)) + (f'<p>{esc(doc)}</p>' if doc else '') +
               facts([('Parameters', ', '.join(code(x) for x in params)),

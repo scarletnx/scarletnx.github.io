@@ -1577,13 +1577,16 @@ def wasm(tree, base, rule=None):
 
 
 _SASS128_ALU_SUFFIXES = ('-rr', '-ri', '-rc', '-ir', '-cr', '-ur', '-ru')
+_SM89_SINGLE_WRAPPERS = {'defsm89-fadd-form', 'defsm89-f64-form', 'defsm89-hvec-form', 'defsm89-hfma2-form'}
+_SM89_QUAD_WRAPPERS = {'defsm89-unary-b', 'defsm89-i2f-forms'}
+_SM89_QUAD_SUFFIXES = ('-rr', '-ir', '-cr', '-ur')
 
 
 def _sass128(tree, base, rule, isa_name):
     """Unified 128-bit NVSASS (sm86 / sm89): reads the encoding table (gen/enc.lisp or
     gen/<isa>-enc.lisp) and collects semantics from both direct DEFSM86/DEFSM89 forms (legacy)
-    and parametric (,def-mac ...) / (,defalu-mac ...) inside sass128-*.lisp, evaluating
-    is-sm89 / (eq isa-sym 'sm89) compile-time branches."""
+    and parametric (,def-mac ...) / (,defalu-mac ...) / SM89 wrapper macros inside sass128-*.lisp,
+    evaluating is-sm89 / (eq isa-sym 'sm89) compile-time branches."""
     import scan
     is_sm89 = (isa_name == 'sm89')
     m = scan.measure_isa(tree, isa_name, {k: v for k, v in rule.items() if k != 'custom'}, base=base)
@@ -1613,6 +1616,14 @@ def _sass128(tree, base, rule, isa_name):
         if hd in ('unquote', 'splice') and len(node) == 2:
             walk_sass(node[1])
             return
+        if hd == 'defmacro' and len(node) >= 3:
+            # Skip definitions of the helper wrapper macros themselves; descend into define-sass128-* bodies.
+            mname = symbol(node[1]) or ''
+            if mname in _SM89_SINGLE_WRAPPERS or mname in _SM89_QUAD_WRAPPERS:
+                return
+            for ch in node[3:]:
+                walk_sass(ch)
+            return
         if hd == 'if' and len(node) >= 3:
             r = eval_cond(node[1])
             if r is True:
@@ -1638,6 +1649,17 @@ def _sass128(tree, base, rule, isa_name):
                 for ch in node[2:]:
                     walk_sass(ch)
                 return
+        if is_sm89 and type(hd) is str and len(node) >= 2:
+            hs = symbol(hd)
+            nm = symbol(node[1])
+            if nm and not nm.startswith('&'):
+                if hs in _SM89_SINGLE_WRAPPERS:
+                    done.add(nm)
+                    return
+                if hs in _SM89_QUAD_WRAPPERS:
+                    for suf in _SM89_QUAD_SUFFIXES:
+                        done.add(nm + suf)
+                    return
         if isinstance(hd, list) and len(hd) == 2 and hd[0] == 'unquote' and len(node) >= 2:
             mac = symbol(hd[1])
             nm = symbol(node[1])

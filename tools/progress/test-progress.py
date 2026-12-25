@@ -719,9 +719,28 @@ g18_root = tree({
     'src/isa/nvsass/gen/sm53-enc.lisp': '(defsm53enc iadd-r "0")\n',
     'src/isa/nvsass/sm53-int.lisp': '(defsm53 iadd-r (set-reg 0 1))\n',
     'src/isa/nvsass/gen/sm86-enc.lisp': '(defsm86enc sel-rr "0")\n(defsm86enc qmma "1")\n',
-    'src/isa/nvsass/gen/sm89-enc.lisp': '(defsm89enc sel-rr "0")\n(defsm89enc qmma "1")\n',
+    'src/isa/nvsass/gen/sm89-enc.lisp':
+        '(defsm89enc sel-rr "0")\n(defsm89enc qmma "1")\n'
+        '(defsm89enc fadd-rr "2")\n(defsm89enc dadd-rr "3")\n'
+        '(defsm89enc hadd2-rr "4")\n(defsm89enc hfma2-rr "5")\n'
+        '(defsm89enc mufu-rr "6")\n(defsm89enc mufu-ir "7")\n'
+        '(defsm89enc i2f-cr "8")\n(defsm89enc i2f-ur "9")\n',
     'src/isa/nvsass/sass128-int.lisp':
         '(defmacro define-sass128-int (isa) `(progn (,defalu-mac sel (op)) ,@(when is-sm89 `((,def-mac qmma (op))))))\n',
+    'src/isa/nvsass/sass128-fpu.lisp':
+        '(defmacro defsm89-fadd-form (name doc b) `(defsm89 ,name ,b))\n'
+        '(defmacro defsm89-unary-b (stem doc fn a) nil)\n'
+        '(defmacro defsm89-i2f-forms (stem doc) nil)\n'
+        '(defmacro define-sass128-fpu (isa) `(progn ,@(if is-sm89 `((defsm89-fadd-form fadd-rr "FADD" 0) '
+        '(defsm89-unary-b mufu "MUFU" f ()) (defsm89-i2f-forms i2f "I2F")) nil)))\n',
+    'src/isa/nvsass/sass128-fp64.lisp':
+        '(defmacro defsm89-f64-form (name doc fn a k) nil)\n'
+        '(defmacro define-sass128-fp64 (isa) `(progn ,@(if is-sm89 `((defsm89-f64-form dadd-rr "DADD" f () :reg)) nil)))\n',
+    'src/isa/nvsass/sass128-fp16.lisp':
+        '(defmacro defsm89-hvec-form (name doc fn s) nil)\n'
+        '(defmacro defsm89-hfma2-form (name doc b c) nil)\n'
+        '(defmacro define-sass128-fp16 (isa) `(progn ,@(if is-sm89 `((defsm89-hvec-form hadd2-rr "HADD2" f :reg) '
+        '(defsm89-hfma2-form hfma2-rr "HFMA2" :reg :reg)) nil)))\n',
     'src/isa/gx/cmd.lisp': '(defgxcmd nop "00000000" "" nil)\n',
     'src/isa/gx/regs.lisp': '(defbpreg bpmask #xFE () "mask" nil)\n',
     'src/isa/demo_vid/pixel.lisp': '(in-package :isa.demo_vid)\n(deflayers picture (:layer bg) (:sprites obj))\n',
@@ -730,11 +749,12 @@ g18_root = tree({
     'src/rec/gena64.lisp': '(defun g () 0)\n',
     'src/rec/a64.lisp': '(defun r () 0)\n',
     'cmake/recpairs.cmake': 'set(XSPE_REC_NO_HOST_z80 a64)\nfunction(xspe_rec_auto_guests out root)\nendfunction()\n',
-    'src/core/step.lisp': '(in-package :core)\n(define-step s1 (32 a b) (+ a b))\n',
-    'src/core/crypto/sha256.lisp': '(in-package :core)\n(define-kernel sha256-blocks (h ea n) (s1 h ea))\n',
+    'src/core/step.lisp': '(in-package :core)\n(define-step S1 (32 a b) (+ a b))\n(define-step s1 (32 a b) (+ a b))\n',
+    'src/core/crypto/sha256.lisp': '(in-package :core)\n(define-kernel SHA256-BLOCKS (h ea n) (s1 h ea))\n(define-kernel sha256-blocks (h ea n) (s1 h ea))\n',
     'src/core/crypto/crc-modes.lisp': '(in-package :core)\n(define-crc32 crc32-bytes s1 tbl 1)\n',
-    'src/lib/libc/string.lisp': '(in-package :libc)\n(deflibc memcpy () nil)\n',
-    'src/lib/libc/stdio.lisp': '(in-package :libc)\n(defcfun fopen () nil)\n',
+    'src/lib/libc/string.lisp': '(in-package :libc)\n(deflibc "memcpy" () nil)\n',
+    'src/lib/libc/stdio.lisp': '(in-package :libc)\n(defcfun "fopen" () nil)\n',
+    'src/lib/libc/stdbit.lisp': '(in-package :libc)\n(defmacro stdbit (s) nil)\n',
     'tools/xcc/src/ir.lisp': '(in-package :xcc)\n',
     'tools/xcc/src/cgram.lisp': '(in-package :xcc)\n',
     'tools/xcc/src/rsfront.lisp': '(in-package :xcc)\n',
@@ -748,7 +768,7 @@ g18_root = tree({
 })
 g18_data = progress_mod.measure(g18_root)
 check('g18 unified arm a32+a64', (g18_data['isas']['arm']['done'], g18_data['isas']['arm']['total']), (2, 2))
-check('g18 unified nvsass sm53+sm86+sm89', (g18_data['isas']['nvsass']['done'], g18_data['isas']['nvsass']['total']), (4, 5))
+check('g18 unified nvsass sm53+sm86+sm89 wrappers', (g18_data['isas']['nvsass']['done'], g18_data['isas']['nvsass']['total']), (12, 13))
 check('g18 declarative gx', (g18_data['isas']['gx']['done'], g18_data['isas']['gx']['total']), (2, 2))
 check('g18 deflayers isa', (g18_data['isas']['demo_vid']['kind'], g18_data['isas']['demo_vid']['done'], g18_data['isas']['demo_vid']['total']), ('gpu', 2, 2))
 check('g18 cpuhost XSPE_CPU_HOST_NAMES', [h['id'] for h in g18_data['hosts']['isel']['cpu'] if h['cpuhost']], ['a64'])

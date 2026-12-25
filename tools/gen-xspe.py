@@ -3215,11 +3215,12 @@ def libc_and_xcc(site, xspe):
             if not name.endswith('.lisp'):
                 continue
             path = os.path.join(libc_dir, name)
-            text = open(path, encoding='utf-8', errors='replace').read()
+            with open(path, encoding='utf-8', errors='replace') as fh:
+                text = fh.read()
             first = text.split('\n', 1)[0]
             desc = re.sub(r'^;+\s*\S+\.lisp\s*-\s*', '', first).strip() if first.startswith(';') else ''
-            dl = re.findall(r'(?mi)^\s*\(deflibc\s+([^\s(),`]+)', text)
-            dc = re.findall(r'(?mi)^\s*\(defcfun\s+([^\s(),`]+)', text)
+            dl = re.findall(r'(?mi)^\s*\(deflibc\s+"?([^\s(),`"]+)"?', text)
+            dc = re.findall(r'(?mi)^\s*\(defcfun\s+"?([^\s(),`"]+)"?', text)
             if not dl and not dc:
                 continue
             tot_libc += len(dl)
@@ -3250,6 +3251,7 @@ def libc_and_xcc(site, xspe):
                         f'<td>{tot_libc} <code>deflibc</code> + {tot_cfun} <code>defcfun</code> across '
                         f'{len(mods)} header modules, built into <code>xcc</code> and shared with HLE</td></tr>')
 
+    cbc_ref = '<a href="cbc/">cbc</a>' if os.path.isdir(os.path.join(xspe, 'src', 'isa', 'cbc')) else '<code>cbc</code>'
     xcc_src = os.path.join(xspe, 'tools', 'xcc', 'src')
     if os.path.isfile(os.path.join(xcc_src, 'ir.lisp')):
         frontends = []
@@ -3265,12 +3267,12 @@ def libc_and_xcc(site, xspe):
             rows.append(f'<tr><td><a href="{html.escape(url)}">xcc: {html.escape(lang)} front end</a></td>'
                         f'<td>{nfiles} files</td>'
                         f'<td>{html.escape(what)}, lowered through the shared IR (<code>tools/xcc/src/ir.lisp</code>) to '
-                        f'<a href="cbc/">cbc</a></td></tr>')
+                        f'{cbc_ref}</td></tr>')
 
     if not rows:
         return ''
     return ('<h2 id="xcc">Compiler front ends &amp; built-in C library</h2>\n'
-            '<p><code>tools/xcc/</code> lowers C, Rust and C++23 through one shared IR to <a href="cbc/">cbc</a>, '
+            f'<p><code>tools/xcc/</code> lowers C, Rust and C++23 through one shared IR to {cbc_ref}, '
             'with the C standard library declared once in Lisp (<code>src/lib/libc/</code>).</p>\n'
             '<table class="fields"><tr><th>Component</th><th>Size</th><th>What</th></tr>'
             + ''.join(rows) + '</table>')
