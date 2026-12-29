@@ -1620,7 +1620,9 @@ BUILTINS = {
     'logand': lambda L, a: __import__('functools').reduce(lambda x, y: x & y, a, -1),
     'logior': lambda L, a: __import__('functools').reduce(lambda x, y: x | y, a, 0),
     'logxor': lambda L, a: __import__('functools').reduce(lambda x, y: x ^ y, a, 0),
-    'lognot': lambda L, a: ~a[0], 'logbitp': lambda L, a: lbool((a[1] >> a[0]) & 1),
+    'lognot': lambda L, a: ~a[0],
+    # the ones of a number's two's complement: of a negative one, its zeros
+    'logcount': lambda L, a: bin(a[0] if a[0] >= 0 else ~a[0]).count('1'), 'logbitp': lambda L, a: lbool((a[1] >> a[0]) & 1),
     'ldb': lambda L, a: (a[1] >> a[0][1]) & ((1 << a[0][0]) - 1), 'byte': lambda L, a: [a[0], a[1]],
     'integer-length': lambda L, a: a[0].bit_length() if a[0] >= 0 else (~a[0]).bit_length(),
     'zerop': lambda L, a: lbool(a[0] == 0), 'plusp': lambda L, a: lbool(a[0] > 0), 'minusp': lambda L, a: lbool(a[0] < 0),
