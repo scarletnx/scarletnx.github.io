@@ -135,8 +135,9 @@ def _isel_hosts(tree, isa_dirs):
 
     # Discover SAT/DEFINSN host tile declarations: DEFINE-ISEL-HOST, DEFINE-HOST-TILES, and INSN-HOST.
     defined_tags, paths = {}, {}
-    heads = {'define-isel-host', 'define-host-tiles'}
-    for rel in sorted(set.union(*(tree.sources.heads[h] for h in heads))):
+    # DEFINE-FIXED-HOST (accumulator machines) and DEFINE-STACK-HOST derive their tiles from the semantics too
+    heads = {'define-isel-host', 'define-host-tiles', 'define-fixed-host', 'define-stack-host'}
+    for rel in sorted(set().union(*(tree.sources.heads.get(h, ()) for h in heads))):
         for form in sexp.walk(tree.forms('src/' + rel)):
             if len(form) < 2 or type(form[0]) is not str or form[0] not in heads or type(form[1]) is not str:
                 continue

@@ -24,7 +24,8 @@ macro syntax or file layout is genuinely special. A pick is a dict:
 An entry: kind (cpu, gpu, dsp, vm, api), forms (picks: the table, the total), sem (picks: the forms
 that execute), all (every form of the table has its semantics in the same definition), custom (a
 function of custom.py measures the ISA, for semantics that select encodings by data or names made in
-a loop), note (why the rule is approximate: the map's hover title, isas.html).
+a loop), apart (forms taken out of the percentage and shown on their own: key, label and either a pick
+or a custom.py function that names them; unsem: only those with no semantics; counted: the word for what stays), note (why the rule is approximate: the map's hover title, isas.html).
 A form is done when a sem pick gives its name. The reader never expands a macro: a name that a
 macro makes at expansion time is repeated here (prefix, suffix) or in custom.py. The comment of each entry is its one line."""
 
@@ -98,7 +99,12 @@ ISAS = {
     'adreno': dict(kind='gpu',
                    forms=[{'def': 'defir3-leaf', 'files': ['gen/ir3.lisp'], 'args': {2: ['#instruction']}}],
                    sem=[{'def': 'defir3sem'}],
-                   note='ALU semantics only (defir3sem): flow, texture and memory instructions are not counted as done'),
+                   # the names xspe refuses with a reason (no public source says what they do): apart, not dropped
+                   counted='sourced',
+                   apart=[dict(key='nosource', label='no public source', unsem=True,
+                               pick={'def': ['defir3none', 'defir3opnone'], 'arg': 2, 'rest': True})],
+                   note='counted: the instructions a public source describes; the ones refused by name for lack '
+                        'of one are shown apart'),
     # Apple AGX (G13): Mesa's AGX2.xml instructions (gen/isa.lisp, DEFAGX-INSN); DEFAGXSEM in exec.lisp, and aliases whose base has one (custom agx)
     'agx': dict(kind='gpu', custom='agx',
                 groups=[{'def': 'defagx-insn', 'files': ['gen/isa.lisp'], 'group': ':group', 'lower': True}],
@@ -315,7 +321,7 @@ ISAS = {
     'lm32': dict(kind='cpu',
                  groups=[{'def': 'deflm32enc', 'group': ':ext'}],
                  forms=[{'def': 'deflm32enc'}],
-                 sem=[{'def': 'deflm32'}]),
+                 sem=[{'def': ['deflm32', 'define-lm32-load', 'define-lm32-store']}]),
     # LoongArch (LA32, LA64): binutils' encodings (DEFLAENC, gen/opcodes.lisp); DEFLA and FP/atomic/bound macros by name
     'loongarch': dict(kind='cpu',
                       groups=[{'def': 'deflaenc', 'group': ':feat'}],
@@ -353,7 +359,7 @@ ISAS = {
     'microblaze': dict(kind='cpu',
                        groups=[{'def': 'defmbenc', 'group': ':ext'}],
                        forms=[{'def': 'defmbenc'}],
-                       sem=[{'def': 'defmb'}]),
+                       sem=[{'def': ['defmb', 'mb-def-vload']}]),
     # MIPS (R3000A, VR4300, R5900, Allegrex, RSP): binutils' and the hand tables (DEFMIPSENC, DEFRSPENC-TABLE); DEFMIPS and the families (custom mips)
     'mips': dict(kind='cpu', custom='mips',
                 groups=[{'def': 'defmipsenc', 'group': ':in'}],
@@ -555,7 +561,7 @@ ISAS = {
     'tricore': dict(kind='cpu',
                     groups=[{'def': 'deftricoreenc', 'group': ':bits'}],
                     forms=[{'def': 'deftricoreenc'}],
-                    sem=[{'def': 'deftricore'}]),
+                    sem=[{'def': 'deftricore'}, {'def': 'def-tc-cache-nops', 'heads': True}]),
     # SGX543 USSE: DEFUSSE per encoding, DEFNMAD (V32NMAD-/V16NMAD- pairs), DEFVCOMP, DEFVBW; a doc "refused" (i8mad2) has none
     'usse': dict(kind='gpu',
                  forms=[{'def': 'defusse'}, {'def': 'defnmad', 'prefix': ['v32nmad-', 'v16nmad-']},
@@ -574,10 +580,16 @@ ISAS = {
                 sem=[{'def': ['defvax', 'def-bcc', 'def-acb', 'def-case', 'def-cvt', 'def-cvt-float', 'def-cvt-from-int',
                               'def-cvt-to-int', 'def-emod', 'def-poly', 'def-ext', 'def-cmpv', 'def-ff', 'def-bb',
                               'def-locate', 'def-scan', 'def-probe', 'def-chm']}]),
-    # Vulkan: the registry's commands (gen/cmds.lisp VK-COMMAND, from vk.xml; aliases not counted), DEFVK on the same name, case folded
+    # Vulkan: the registry's commands (gen/cmds.lisp VK-COMMAND, from vk.xml; aliases not counted); DEFVK, DEFINSN VK and the
+    # rows of DEFINE-VK-TRANSFERS on the same name, case folded. Extension commands (gen/providers.lisp) are apart
     'vk': dict(kind='api',
                forms=[{'def': 'vk-command', 'files': ['gen/cmds.lisp'], 'lower': True}],
-               sem=[{'def': 'defvk', 'lower': True}]),
+               sem=[{'def': 'defvk', 'lower': True},
+                    {'def': 'definsn', 'args': {1: ['vk']}, 'arg': 2, 'lower': True},
+                    {'def': 'define-vk-transfers', 'heads': True, 'lower': True}],
+               counted='core',
+               apart=[dict(key='ext', label='extension commands', custom='vk_extensions')],
+               note='counted: the commands of the core versions; extension commands of every vendor are shown apart'),
     # Voodoo: the registers of the SST-1 and Voodoo2 specifications (gen/sst1.lisp, gen/voodoo2.lisp, VD-REGISTER-TABLE rows), one form each; DEFVD / DEFVD-TMU by name
     'voodoo': dict(kind='gpu',
                    forms=[{'def': 'vd-register-table', 'files': ['gen/*.lisp'], 'arg': 2, 'rest': True, 'first': True, 'lower': True}],
@@ -683,7 +695,13 @@ FUNCTIONS = {
         dict(name='NIDs',
              table=dict(def_='defvnid', owners=['vita'], arg=2, group=3),
              impl=[dict(def_='defvhle', owners=['vita'], arg=1),
-                   dict(def_='defvhle-nid', owners=['vita'], arg=2)]),
+                   dict(def_='defvhle-nid', owners=['vita'], arg=2),
+                   dict(kind='strings', args='rest', owners=['vita'],
+                        def_=['define-gxm-setters', 'define-texture-setters'])],
+             # a todo, or a constant answered without doing the work
+             stub_impl=[dict(kind='strings', args='rest', owners=['vita'], def_='defvhle-todo'),
+                        dict(kind='strings', args='rest', start=2, owners=['vita'],
+                             def_=['defvhle-const', 'defvhle-answer'])]),
     ],
     'xbox': [
         # the kernel's exports by ordinal (tools/xkgen from nxdk's xboxkrnl.exe.def); DEFKERNEL or DEFKDATA answers one
@@ -725,6 +743,7 @@ FUNCTIONS = {
         # LV2's system calls by number (the same); a DEFLV2 of the name answers one
         dict(name='LV2 syscalls',
              table=dict(kind='numbered', def_='defps3-syscalls', owners=['ps3'], fixed='LV2 syscalls'),
-             impl=[dict(kind='strings', args=2, def_='deflv2', owners=['ps3'])]),
+             # (deflv2 NUMBER "name" ...), or (deflv2 "name" ...) for a call src/os/lv2/svc.lisp declares
+             impl=[dict(kind='strings', args=[1, 2], def_='deflv2', owners=['ps3'])]),
     ],
 }

@@ -784,6 +784,98 @@ check('g18 declarative counts', (g18_data['declarative']['deflayers'], g18_data[
       (1, 1, 1, ['crc32-bytes', 'sha256-blocks'], 1, 1, ['C', 'Rust', 'C++23']))
 shutil.rmtree(g18_root)
 
+# ---- honest blocks: newer definition forms counted, extension commands and unsourced names apart
+import custom   # noqa: E402
+ht_files = {
+    'src/isa/vk/files.cmake': '',
+    'src/isa/vk/gen/providers.lisp':
+        '(vk-provider "VK_BASE_VERSION_1_0" (:kind :feature))\n(vk-provider "VK_KHR_x" (:kind :extension))\n',
+    'src/isa/vk/gen/cmds.lisp':
+        '(vk-command "vkA" "void" (:in "VK_BASE_VERSION_1_0"))\n(vk-command "vkB" "void" (:in "VK_BASE_VERSION_1_0"))\n'
+        '(vk-command "vkC" "void" (:in "VK_BASE_VERSION_1_0"))\n(vk-command "vkD" "void" (:in "VK_BASE_VERSION_1_0"))\n'
+        '(vk-command "vkEKHR" "void" (:in "VK_KHR_x"))\n(vk-command "vkFKHR" "void" (:in "VK_KHR_x"))\n'
+        '(vk-command "vkGNV" "void" (:in "registry"))\n',
+    'src/isa/vk/sem.lisp':
+        '(defvk vkA () nil)\n(definsn vk vkB () nil)\n(define-vk-transfers (vkC (a b) x nil y nil))\n'
+        '(definsn vk vkEKHR () nil)\n(definsn other vkD () nil)\n',
+    'src/isa/adreno/files.cmake': '',
+    'src/isa/adreno/gen/ir3.lisp':
+        '(defir3-leaf "add" "#instruction" 1)\n(defir3-leaf "call" "#instruction" 2)\n'
+        '(defir3-leaf "bary" "#instruction" 3)\n(defir3-leaf "shb" "#instruction" 4)\n'
+        '(defir3-leaf "todo" "#instruction" 5)\n',
+    'src/isa/adreno/alu.lisp': '(defir3sem "add" (32) :none "f" 0)\n(defir3none "why" "shb" "bary")\n',
+    'src/isa/adreno/ir3sem.lisp': '(defir3sem "bary" (32) :interp "f" 0)\n(defir3opnone "why" "call")\n',
+    'src/isa/lm32/files.cmake': '',
+    'src/isa/lm32/enc.lisp': '(deflm32enc lb 1)\n(deflm32enc sb 2)\n',
+    'src/isa/lm32/ops.lisp': '(define-lm32-load lb () 8)\n(define-lm32-store sb () 8)\n',
+    'src/isa/microblaze/files.cmake': '',
+    'src/isa/microblaze/enc.lisp': '(defmbenc lbu 1)\n',
+    'src/isa/microblaze/mem.lisp': '(mb-def-vload lbu (:asm "lbu") "d" 8 f g)\n',
+    'src/isa/tricore/files.cmake': '',
+    'src/isa/tricore/enc.lisp': '(deftricoreenc bo.cachea-i 1)\n(deftricoreenc other 2)\n',
+    'src/isa/tricore/sys.lisp': '(def-tc-cache-nops (bo.cachea-i :none))\n',
+}
+ht_root = tree(ht_files)
+htt = scan.Tree(ht_root)
+def part(n):
+    m = scan.measure_isa(htt, n, rules.ISAS[n])
+    return (sorted(m['done']), m['forms'], [(a['key'], a['done'], a['total'], a['todo']) for a in m['apart']])
+check('vk core and extensions', part('vk'), (['vka', 'vkb', 'vkc'], ['vka', 'vkb', 'vkc', 'vkd'],
+                                             [('ext', 1, 3, ['vkfkhr', 'vkgnv'])]))
+check('adreno unsourced apart', part('adreno'), (['add', 'bary'], ['add', 'bary', 'todo'],
+                                                 [('nosource', 0, 2, ['call', 'shb'])]))
+check('lm32 load and store macros', part('lm32')[0], ['lb', 'sb'])
+check('microblaze vload macro', part('microblaze')[0], ['lbu'])
+check('tricore cache nops', part('tricore')[0], ['bo.cachea-i'])
+with open(os.path.join(ht_root, 'src/isa/vk/gen/cmds.lisp'), 'a') as f:
+    f.write('(vk-command "vkH" "void" (:in "VK_nowhere"))\n')
+try:
+    custom.vk_extensions(scan.Tree(ht_root), 'src/isa/vk')
+    check('vk unknown provider refused', 'no error', 'ValueError')
+except ValueError as e:
+    check('vk unknown provider refused', 'VK_nowhere' in str(e), True)
+os.remove(os.path.join(ht_root, 'src/isa/vk/gen/providers.lisp'))
+check('vk older tree without providers splits nothing', custom.vk_extensions(scan.Tree(ht_root), 'src/isa/vk'), set())
+shutil.rmtree(ht_root)
+
+fn_root = tree({
+    'src/sys/ps3/gen/sys.lisp': '(defps3-syscalls (1 "sys_a") (2 "sys_b") (3 "sys_c"))\n',
+    'src/sys/ps3/lv2/a.lisp': '(deflv2 "sys_a" (ok))\n(deflv2 2 "sys_b" () (ok))\n',
+    'src/sys/vita/gen/nids.lisp': ''.join('(defvnid %d "%s" "L")\n' % (i, n) for i, n in enumerate('abcdef')),
+    'src/sys/vita/hle/a.lisp': '(define-gxm-setters ("a" set-a))\n(define-texture-setters ("b" (x) x))\n'
+                               '(defvhle-const 0 "c")\n(defvhle-answer 0 "d")\n(defvhle-todo "e")\n',
+})
+ft = scan.Tree(fn_root)
+def states(system, name):
+    spec = [t for t in rules.FUNCTIONS[system] if t['name'] == name]
+    return machines.measure_functions(ft, spec)[0]['states']
+check('ps3 lv2 named and numbered', states('ps3', 'LV2 syscalls'), ['impl', 'impl', 'unimpl'])
+check('vita setters, constants, todo', states('vita', 'NIDs'), ['impl', 'impl', 'stub', 'stub', 'stub', 'unimpl'])
+shutil.rmtree(fn_root)
+
+hh_root = tree({
+    'src/files.cmake': '',
+    'src/isel/f8.lisp': '(define-fixed-host f8 :registers ())\n',
+    'src/isel/cil.lisp': '(define-stack-host cil)\n',
+    'src/isel/uxn.lisp': '(defun uxn () 0)\n',
+    'src/isa/uxn/package.lisp': '(defpackage :isa.uxn)\n',
+})
+hh = hosts_mod.measure(scan.Tree(hh_root))
+check('fixed and stack hosts derived', [(h['id'], h['sat_host']) for h in hh['isel']['cpu'] if h['id'] in ('f8', 'cil')],
+      [('cil', True), ('f8', True)])
+shutil.rmtree(hh_root)
+
+tl = [{'done': 1, 'total': 1}, {'done': 0, 'ready': 1, 'counts': 1, 'total': 1}]
+check('heading counts a working host', render.counted(tl), 2)
+pd = {'isas': {'vk': {'kind': 'api', 'done': 1, 'total': 2, 'note': '', 'todo': [], 'counted': 'core',
+                      'apart': [{'key': 'ext', 'label': 'extension commands', 'done': 1, 'total': 3, 'todo': []}]}}}
+ap = progress_mod.isas_panels(pd)
+check('apart panel and note', ([p['title'] for p in ap], ap[0]['sections'][0]['note'],
+                               ap[1]['sections'][0]['tiles'][0]['off'], ap[1]['legend'][1]),
+      (['Guest ISAs', 'Counted apart from the ISAs'], 'vk: core only, 3 extension commands apart', 'ext',
+       ('ext', 'extension commands: 3, 1 with semantics')))
+check('apart colour in the style', '.ext{' in render.STYLE and '.nosource{' in render.STYLE, True)
+
 shutil.rmtree(mroot)
 
 print('OK' if not bad else '%d failed' % bad)

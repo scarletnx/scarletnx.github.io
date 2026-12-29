@@ -2,6 +2,8 @@
 """The measures of the ISAs that rules.py cannot say as picks: their semantics select encodings by
 data (operand kinds, completers), or a family macro makes its names in a loop at expansion time. Each
 is named by an entry's custom key and returns (forms in table order, the set of done forms)."""
+import sys
+
 import sexp
 from sexp import Str, symbol
 
@@ -1687,3 +1689,33 @@ def sm86(tree, base, rule=None):
 
 def sm89(tree, base, rule=None):
     return _sass128(tree, base, rule, 'sm89')
+
+
+def vk_extensions(tree, base):
+    """the Vulkan commands that only extensions provide, lower case: a VK-COMMAND of gen/cmds.lisp whose :IN
+    names no provider of kind :feature in gen/providers.lisp (no core version has it). A command without :IN
+    stays counted."""
+    kinds = {}
+    if not tree.exists(base + '/gen/providers.lisp'):
+        print('vk_extensions: no %s/gen/providers.lisp in this tree (an older one): extension commands are '
+              'counted with the core ones' % base, file=sys.stderr)
+        return set()
+    for form in tree.forms(base + '/gen/providers.lisp'):
+        if len(form) > 2 and form[0] == 'vk-provider':
+            kinds[str(form[1])] = _plist(form[2]).get(':kind')
+    out = set()
+    # an older tree (the history measures them) may have no generated registry yet
+    for form in tree.forms(base + '/gen/cmds.lisp') if tree.exists(base + '/gen/cmds.lisp') else ():
+        if len(form) > 3 and form[0] == 'vk-command':
+            names = _plist(form[3]).get(':in')
+            if names is None:
+                continue
+            names = str(names).split(',')
+            # 'registry' is what xspe's generator writes for a command no feature or extension requires
+            unknown = [n for n in names if n not in kinds and n != 'registry']
+            if unknown:
+                raise ValueError('vk_extensions: %s names the provider(s) %s, not in %s/gen/providers.lisp'
+                                 % (form[1], ', '.join(unknown), base))
+            if not any(kinds.get(n) == ':feature' for n in names):
+                out.add(str(form[1]).lower())
+    return out

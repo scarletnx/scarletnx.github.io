@@ -26,6 +26,9 @@ ISA added to <code>src/isa/</code> is automatically discovered via its <code>DEF
 <code>DEFLAYERS</code> macros or opcode dispatch without editing the generator.</p>
 
 <h2><a name="hosts">Chart 2: Host Targets (4 layers)</a></h2>
+<p>Some forms are shown apart from an ISA's percentage, in a panel and a colour of their own: the extension
+commands of the graphics API, and the GPU instructions that no public source describes. Nothing is dropped:
+the panel and <code>isa/&lt;name&gt;.html</code> count and list them.</p>
 <p>Hosts are auto-discovered separately from guest ISAs across four distinct layers:</p>
 <ul>
 <li><b>Native Recompiler (<code>src/rec/</code>):</b> host architectures with native emitters/generators and guest pair

@@ -160,6 +160,9 @@ in `tools/progress/` (Python 3 stdlib only):
   - *Shared Devices (`devices.py`):* auto-discovers 1-level (`src/dev/<chip>/`) and 2-level
     (`src/dev/<category>/<chip>/`) packages grouped by xspe's official categories (`audio`, `video`, `gpu`, `storage`,
     `timer`, `irq`, `io`, `usb`, `input`, `net`, `bus`, `soc`, `mem`, `crypto`, `coproc`, `misc`).
+  - *Counted apart (`rules.py` `apart`):* forms outside an ISA's percentage (the graphics API's extension commands,
+    GPU instructions with no public source) have a panel, a colour and a count of their own, and stay listed in
+    `isa/<name>.html`.
   - *Unverified / untested visibility (`progress.py`):* checks `tests/isa/`, `tests/sys/`, and `tests/dev/` (checked
     out by `.github/workflows/site.yml`) and flags items without standalone test coverage.
   - *Full MAME Oracle catalog (`mame.py`, `tools/progress/mame_catalog.json.gz`):* compact gzipped catalog of all

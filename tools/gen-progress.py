@@ -80,7 +80,7 @@ def main(argv=None):
         ('machines.svg', render.svg(progress.machines_panels(data))),
         ('devices.svg', render.svg(progress.devices_panels(data, compact=False))),
         ('mame.svg', render.svg(progress.mame_panels(data), width=1200)),
-        ('detail.svg', render.detail_svg(ov_panels, progress.detail_panels(data))),
+        ('detail.svg', render.detail_svg(progress.panels(data, detail=True), progress.detail_panels(data))),
     )
     for fname, content in svgs:
         write(os.path.join(a.out, fname), content)
