@@ -227,4 +227,60 @@ P.write('index', 'x', [], '', [('<p>' + 'a' * 25000 + '</p>', '', ['b']) for _ i
 sizes = [os.path.getsize(os.path.join(sys.argv[1], f)) for f in os.listdir(sys.argv[1])]
 sys.exit(not (len(sizes) == 3 and max(sizes) < 65536))
 EOF
+# the forms of 29 December: a sprite table's :ALONG, a unit of queued items, a unit's register map for a second host, a
+# table that a later macro looks things up in, and LOGCOUNT in an expansion
+src="$tmp/newer/src"
+mkdir -p "$src/sys/toy" "$src/isa/toycpu"
+cp "$tmp/xspe/src/isa/toycpu/"* "$src/isa/toycpu/"
+echo 'set(XSPE_MACHINE_NAME "Newer")' > "$src/sys/toy/machine.cmake"
+cat > "$src/sys/toy/new.lisp" <<'EOF'
+(defpackage :sys.toy (:use :cl :core))
+(in-package :sys.toy)
+(deflayers sprites (:size 64 64) (:sprites s (n 4) (:along cur-x 511 (+ cur-x 16)) (:colour 1)))
+(defunit mixer :isa isa.toycpu::toycpu :step (mix-step))
+(defunit queue :body run-item :batch-body run-batch :items 64 :batch 8 :arity 2 :worked (= *looked* 0) :role :compute
+  :switches 1 :reads (vram) :writes (fb) :pass-op :gfx-raster :pass-item :pixel
+  :syncs ((drain :wait-ns 5000 :late-weight 2) (odd :wait-ns 1 :sparkles 3)))
+(define-unit-regmap :spu)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defvar *rows* nil)
+  (defun row-of (name) (or (find (symbol-name name) *rows* :key (lambda (r) (symbol-name (first r))) :test #'string=)
+                           (error "no row ~A" name))))
+(defmacro define-spu-channels (&rest rows)
+  `(progn (eval-when (:compile-toplevel :load-toplevel :execute) (setq *rows* ',rows))
+          ,@(loop for (name number) in rows collect `(defconstant ,(intern (format nil "+~A+" name)) ,number))))
+(define-spu-channels (first-ch 3) (second-ch 4))
+(defdevice chan :size #x20 :width 32)
+(defmacro def-chan (name) `(defdevreg chan ,name ,(* 4 (second (row-of name)))))
+(def-chan second-ch)
+(defmacro def-ones () `(progn ,@(loop for d from 1 to 3 when (= (logcount d) 1) collect `(defdevreg chan ,(intern (format nil "ONE-~D" d)) ,(* 4 d)))))
+(def-ones)
+EOF
+new="$tmp/newsite/xspe-machines"
+python3 tools/gen-xspe-machines.py "$tmp/newer" "$new" > "$tmp/log3" 2>&1 || { cat "$tmp/log3"; fail "newer forms: not status 0"; }
+[ "$(grep -c 'not read: ' "$tmp/log3")" = 1 ] && grep -q 'not read: .*queue: :sparkles 3' "$tmp/log3" ||
+    { cat "$tmp/log3"; fail "newer forms: more than the one unknown word is not read"; }
+cat "$new"/toy/*.html > "$tmp/newer.html"
+n() { has "$tmp/newer.html" "$1" || { [ -n "$KEEP" ] && echo "$tmp"; fail "newer forms: no: $1"; }; }
+n 'Goes along the table|cur-x, 0 to 511: 0 before the first entry, then at each (+ cur-x 16)|'
+n 'One item|run-item|'
+n 'A batch at once|run-batch|'
+n 'Items the ring holds|64|'
+n 'Items taken at a time, at most|8|'
+n 'Words of an item|2|'
+n 'An item counts as work when|(= *looked* 0)|'
+n 'Placement|:compute|'
+n 'Switches in a turn|1|'
+n 'Reads|(vram)|'
+n 'Writes|(fb)|'
+n 'Pass operation|:gfx-raster|'
+n 'Work is counted in|:pixel|'
+n 'Waited for at|drain: waits 5000 ns, late weighs 2'
+n 'not read here: :sparkles 3'
+n 'Unit register map spu'
+n 'Made for|the instruction set of the unit the kit declares: mixer (isa.toycpu::toycpu)|'
+n '0x10|second-ch|'
+n '0x04|one-1|'
+n '0x08|one-2|'
+
 echo "check-xspe-machines: ok"

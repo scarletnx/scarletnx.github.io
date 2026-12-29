@@ -64,7 +64,9 @@ DEVICE = {'defdevice', 'defdevreg', 'define-device-access', 'define-quiet-reads'
 COMMANDS = {'defcommands', 'define-commands', 'definsn'}
 SOUND = {'defsoundchip', 'defvoice', 'defvoices', 'deffm', 'define-machine-sound', 'define-sound-out'}
 STEP = {'define-step', 'define-kernel'}
-READ = {'defbusmap', 'deflayers', 'define-layer-rows', 'defunit', 'defspace'} | DEVICE | COMMANDS | SOUND | STEP
+READ = {'defbusmap', 'deflayers', 'define-layer-rows', 'defunit', 'define-unit-regmap', 'defspace'} | DEVICE | COMMANDS | SOUND | STEP
+# tables that later macros look things up in: run first, for what they set
+STATE = {'define-spu-channels'}
 MAKER = re.compile(r'\bnintendo\b', re.I)   # a name that says the maker's is left out: the folder's alone stands
 KNOWN = re.compile(r'\((?:' + '|'.join(sorted(READ - {'definsn'})) + r')(?![^\s()])', re.I)
 # Common Lisp's own definers: code, not a declaration of a machine
@@ -378,7 +380,19 @@ def read_folder(tree, folder):
     r.start(tree.root, folder.files, readers, tree.core, more)
     if not any('(defcommands' in tree.texts[rel].lower() for rel in folder.files):
         r.wrappers &= tree.heads   # not an instruction set's macros, which write DEFINSNs
+    state = []
+    for rel in folder.files:
+        for f, start, _ in texts[rel].forms:
+            if head(f) in STATE:
+                try:
+                    r.lisp.steps = 0
+                    # the table is the expansion's SETQ; its constants are not asked for
+                    for g in xs.walk(r.lisp.expand1(f), {'setq'}):
+                        r.lisp.eval(g, gx.Env())
+                except Exception as e:  # noqa: BLE001 - said, as a wrapper that can't be expanded is
+                    state.append((head(f), rel, texts[rel].line(start), f'{type(e).__name__}: {str(e)[:120]}'))
     r.run()
+    r.unread[:0] = state
     folder.lisp, folder.unread = r.lisp, r.unread
     for f in tree.near(folder)[1:]:   # an instruction set's constants (a port's address)
         for rel in f.files if f.rel.startswith('isa/') else ():
@@ -1422,6 +1436,9 @@ LAYER = [(':when', 'Shown while'), (':at', 'Its place at the dot'), (':cell', 'C
          (':carry', 'Carried from sprite to sprite'), (':tell', 'Tells the machine'),
          (':left', 'Begins at the dot'), (':around', 'Dots are counted round'),
          (':dot', 'Its dot'), (':drawn', 'Its colour is seen where'),
+         (':along', lambda a: ('Goes along the table',
+                               f'{code(a[0])}, 0 to {said(a[1])}: 0 before the first entry, then at each {code(a[2])}')
+                    if len(a) == 3 else ('Goes along the table', code(*a))),
          (':value', 'A value for the mix')]
 
 
@@ -1546,7 +1563,23 @@ def kernel_section(page, d):
 
 # ---- units, spaces -----------------------------------------------------------------------------------------------------
 
+SYNC = {':wait-ns': 'waits {} ns', ':wait-p99-ns': 'waits {} ns at the 99th percentile', ':waiters': '{} waiters',
+        ':late-weight': 'late weighs {}', ':fd-mux-p': 'waits on a file descriptor: {}'}
+
+
 def unit_section(page, d):
+    def syncs(args):
+        out = []
+        for x in args[0] if isinstance(args[0], list) else [args[0]]:
+            if not isinstance(x, list) or not x:
+                out.append(page.odd(d, x))
+                continue
+            words, left = plist(x[1:])
+            more = [SYNC[w].format(code(v)) if w in SYNC else page.odd(d, gx.Sym(w), v) for w, v in words]
+            more += [page.odd(d, *left)] if left else []
+            out.append(f'{code(x[0])}: {", ".join(more)}')
+        return 'Waited for at', '<br>'.join(out)
+
     def memory(args):
         rows = args[0] if isinstance(args[0], list) and args[0] and isinstance(args[0][0], list) else [args[0]]
         return 'Memory', '<br>'.join(
@@ -1573,7 +1606,31 @@ def unit_section(page, d):
         (':registers', registers), (':ran', 'Instructions run'), (':pages', 'Guest memory for the way there and back'),
         (':lost', 'When the other processor is lost'), (':clock', 'Clock'), (':window', 'Window, clocks'),
         (':span', 'Runs a window by'), (':idle', 'Idle while'), (':apart', 'Runs on a thread of its own while'),
-        (':leaves', 'Events left for the machine')]))
+        (':leaves', 'Events left for the machine'),
+        # a unit of queued items (:body), and what the scheduler and the pass planner are told of either kind
+        (':body', 'One item'), (':batch-body', 'A batch at once'), (':items', 'Items the ring holds'),
+        (':batch', 'Items taken at a time, at most'), (':arity', 'Words of an item'),
+        (':worked', 'An item counts as work when'), (':role', 'Placement'), (':switches', 'Switches in a turn'),
+        (':reads', 'Reads'), (':writes', 'Writes'), (':pass-op', 'Pass operation'), (':pass-item', 'Work is counted in'),
+        (':syncs', syncs)]))
+
+
+def unit_regmap_section(page, d):
+    """DEFINE-UNIT-REGMAP (src/rec/spumap.lisp): the registers of a second host for the unit a kit declares; the map is
+    derived when the kit is built, so it is shown by its host and the units it can be made for"""
+    host = low(said(d.f[1])).lstrip(':') if len(d.f) == 2 else ''
+    units = []
+    for f in sorted(page.book.tree.folders.values(), key=lambda f: f.rel):
+        for u in f.of('defunit'):
+            isa = dict(plist(u.f[2:])[0]).get(':isa')
+            if isa is not None:
+                units.append(f'<a href="{page.book.href(page.folder, f, "unit", u.name)}"><code>{esc(u.name)}</code></a> '
+                             f'({code(isa)})')
+    page.text(page.heading(d, 'Unit register map', d.name.lstrip(':'), anchor('unit-regmap', d.name)) + facts([
+        ('Host', code(d.f[1]) if host else page.odd(d, *d.f[1:])),
+        ('Made for', 'the instruction set of the unit the kit declares: ' + ', '.join(units) if units else
+         'the instruction set of the unit the kit declares (none here has one)'),
+        ('Which register holds what', 'derived when the kit is built; not shown here')]))
 
 
 WHO = {':fixed': 'the hardware or the program\'s file', ':told': 'the system, which tells the guest', ':ours': 'the kit',
@@ -1617,7 +1674,8 @@ KINDS = (('map', 'Address maps', ('defbusmap',)), ('device', 'Devices', ('defdev
          ('fm', 'FM operators', ('deffm',)), ('picture', 'Pictures', ('deflayers',)),
          ('layer-rows', 'Layer rows', ('define-layer-rows',)),
          ('step', 'Steps', ('define-step',)), ('kernel', 'Step kernels', ('define-kernel',)),
-         ('unit', 'Units', ('defunit',)), ('space', 'Address spaces', ('defspace',)))
+         ('unit', 'Units', ('defunit',)), ('unit-regmap', 'Unit register maps', ('define-unit-regmap',)),
+         ('space', 'Address spaces', ('defspace',)))
 LEGEND = {
     'map': '<p>In the code <code>a</code> is the address, <code>off</code> the offset in the row, <code>bytes</code> the access\'s '
            'size, <code>v</code> what is written and <code>lines</code> the word on the CPU\'s data lines.</p>',
@@ -1728,7 +1786,7 @@ class Book:
                 else:
                     {'sound': machine_sound_section, 'chip': chip_section, 'voice': voice_section, 'voices': voices_section,
                      'fm': fm_section, 'picture': layers_section, 'layer-rows': layer_rows_section,
-                     'step': step_section, 'kernel': kernel_section, 'unit': unit_section,
+                     'step': step_section, 'kernel': kernel_section, 'unit': unit_section, 'unit-regmap': unit_regmap_section,
                      'space': space_section}[k](page, d)
             numbers[k] = len(ds)
         stray = [d for d in folder.of('defdevreg', 'define-device-access') if low(d.name) not in self.devs[folder.rel]]
