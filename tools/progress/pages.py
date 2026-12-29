@@ -149,7 +149,7 @@ def isa_detail_pages(data, stamp):
     explicitly listing its instruction groups and every remaining instruction name (< 16 KB each)."""
     out = {}
     for n, v in sorted(data['isas'].items()):
-        if not (v['total'] > 0 and v['done'] < v['total']):
+        if not ((v['total'] > 0 and v['done'] < v['total']) or v.get('apart')):
             continue
         groups = v.get('groups') or {}
         grp_rows = []
@@ -170,6 +170,12 @@ def isa_detail_pages(data, stamp):
         todo_rows = []
         for i in range(0, len(todo), 6):
             todo_rows.append('<tr><td>' + '</td><td>'.join('<code>%s</code>' % esc(x) for x in todo[i:i + 6]) + '</td></tr>')
+        for a in v.get('apart') or []:
+            todo_rows.append('<tr><th colspan="6">Counted apart, %s: %d/%d with semantics; the rest:</th></tr>'
+                             % (esc(a['label']), a['done'], a['total']))
+            for i in range(0, len(a['todo']), 6):
+                todo_rows.append('<tr><td>' + '</td><td>'.join('<code>%s</code>' % esc(x)
+                                                               for x in a['todo'][i:i + 6]) + '</td></tr>')
 
         grp_hdr = (
             '<h2>Instruction groups (%d)</h2>\n'
@@ -239,12 +245,14 @@ def isas_pages(data, stamp, have_png=True):
     for n, v in sorted(data['isas'].items()):
         groups = len(v.get('groups') or {}) if v['total'] else 0
         tag = 'auto' if v.get('source') == 'auto' else 'rule'
-        inc = v['total'] > 0 and v['done'] < v['total']
+        apart = v.get('apart') or []
+        inc = (v['total'] > 0 and v['done'] < v['total']) or bool(apart)
         # Keep exact <tr><td>NAME<td>KIND<td>DONE<td>TOTAL<td>PCT<td>GROUPS prefix on 100% ISAs (check-progress.sh)
         name_cell = '<a href="isa/%s.html">%s</a>' % (esc(n), esc(n)) if inc else esc(n)
-        rows.append('<tr><td>%s<td>%s<td>%d<td>%d<td>%s<td>%s<td>%s'
+        more = ''.join('<td>apart: %d/%d %s' % (a['done'], a['total'], esc(a['label'])) for a in apart)
+        rows.append('<tr><td>%s<td>%s<td>%d<td>%d<td>%s<td>%s<td>%s%s'
                     % (name_cell, esc(v['kind']), v['done'], v['total'],
-                       pc(v['done'], v['total']) if v['total'] else '-', groups or '-', tag))
+                       pc(v['done'], v['total']) if v['total'] else '-', groups or '-', tag, more))
     intro = ('<h1>xspe progress: ISAs</h1>\n%s\n'
              '<p>Each ISA of <code>src/isa/</code> at <code>%s</code> (%d total): forms with semantics vs declared '
              'forms (<code>rule</code> = table rule, <code>auto</code> = AST auto-discovered). Click any incomplete '

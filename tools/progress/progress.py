@@ -168,6 +168,8 @@ def measure(root):
             'todo': [f for f in forms if f not in m['done']],
             'groups': _groups(forms, [f in m['done'] for f in forms],
                               [m.get('groups', {}).get(f, '') for f in forms]),
+            'counted': r.get('counted', '') if r is not None else '',
+            'apart': m.get('apart', []),
         }
 
     kinds = {n: v['kind'] for n, v in isas.items()}
@@ -291,6 +293,8 @@ def measure(root):
         'tiers': tier_counts,
         'totals': {
             'isas': [d, t],
+            'isas_apart': [sum(a['done'] for v in isas.values() for a in v['apart']),
+                           sum(a['total'] for v in isas.values() for a in v['apart'])],
             'hosts_rec': hosts_data['totals']['rec'],
             'hosts_present': hosts_data['totals']['present'],
             'hosts_os': hosts_data['totals']['os'],
@@ -319,6 +323,37 @@ def export_json_data(data, stamp):
 
 # ---- Treemap panels (progress.svg, isas.svg, hosts.svg, machines.svg, devices.svg, mame.svg, detail.svg) ----
 
+def _isa_label(name, v):
+    """an ISA's tile label; one with forms apart says what its count is of (vk core)"""
+    return '%s %s' % (name, v['counted']) if v['apart'] else name
+
+
+def _counted_note(data, kinds):
+    """what the ISAs of KINDS with forms apart count, for the note beside their block"""
+    return '; '.join('%s: %s only, %d %s apart' % (n, v['counted'], a['total'], a['label'])
+                     for n, v in sorted(data['isas'].items()) if v['kind'] in kinds for a in v['apart'])
+
+
+def _apart_panels(data):
+    """the forms taken out of the ISAs' percentages, a section per reason, a colour per reason"""
+    by_key = {}
+    for n, v in sorted(data['isas'].items()):
+        for a in v['apart']:
+            by_key.setdefault((a['key'], a['label']), []).append(
+                {'label': n, 'done': a['done'], 'total': a['total'], 'off': a['key'],
+                 'title': '%s: %d/%d %s with semantics (in no percentage)' % (n, a['done'], a['total'], a['label'])})
+    if not by_key:
+        return []
+    legend = [('on', 'With semantics')] + [(k, '%s: %d, %d with semantics' % (
+        l, sum(t['total'] for t in ts), sum(t['done'] for t in ts))) for (k, l), ts in sorted(by_key.items())]
+    return [{
+        'title': 'Counted apart from the ISAs',
+        'legend': legend,
+        'sections': [{'title': l[0].upper() + l[1:], 'tiles': ts, 'height': 90, 'half': True}
+                     for (k, l), ts in sorted(by_key.items())],
+    }]
+
+
 def _isa_role_sections(data):
     """group ISAs by architectural role instead of arbitrary size buckets"""
     buckets = {'cpu': [], 'gpu': [], 'api': [], 'dsp_vm': []}
@@ -329,7 +364,9 @@ def _isa_role_sections(data):
                                                                  render.pct(v['done'], v['total']))
         if v['note']:
             title += '\n' + v['note']
-        tile = {'label': n, 'done': v['done'], 'total': v['total'], 'title': title, 'note': v['note'],
+        for a in v['apart']:
+            title += '\napart: %d/%d %s' % (a['done'], a['total'], a['label'])
+        tile = {'label': _isa_label(n, v), 'done': v['done'], 'total': v['total'], 'title': title, 'note': v['note'],
                 'todo': v['todo']}
         k = v['kind']
         if k == 'cpu':
@@ -349,6 +386,12 @@ def _isa_role_sections(data):
         secs.append({'title': 'Graphics & Compute APIs', 'tiles': buckets['api'], 'half': True, 'height': 170, 'what': 'ISA'})
     if buckets['dsp_vm']:
         secs.append({'title': 'DSPs, VMs & Bytecodes', 'tiles': buckets['dsp_vm'], 'half': True, 'height': 170, 'what': 'ISA'})
+    for sec in secs:
+        kinds = {'CPUs': ('cpu',), 'GPUs & Shaders': ('gpu',), 'Graphics & Compute APIs': ('api',),
+                 'DSPs, VMs & Bytecodes': ('dsp', 'vm')}[sec['title']]
+        note = _counted_note(data, kinds)
+        if note:
+            sec['note'] = note
     return secs
 
 
@@ -358,7 +401,7 @@ def isas_panels(data):
         'title': 'Guest ISAs',
         'legend': [('on', 'With semantics'), ('off', 'Remaining')],
         'sections': _isa_role_sections(data),
-    }]
+    }] + _apart_panels(data)
 
 
 def hosts_panels(data, compact=False):
@@ -406,15 +449,27 @@ def hosts_panels(data, compact=False):
         st = 1 if x['tier'] == 'bringup' else 0
         pres_tiles.append({'label': x['id'], 'done': d, 'ready': rd, 'stub': st, 'total': 1,
                            'title': 'XSPE_GPU=%s: %s (%s)' % (x['id'], x['tier'], 'raw' if x['raw'] else 'API')})
+    gpu_tiles = [{'label': x['id'], 'done': 0, 'ready': 1 if x['sat_host'] else 0, 'total': 1,
+                  'title': 'isel %s: %s' % (x['id'], 'SAT' if x['sat_host'] else 'no derived tiles')}
+                 for x in h['isel']['gpu']]
+    grv_tiles = [{'label': x['id'], 'done': 1, 'total': 1, 'title': 'src/isel/%s' % x['file']}
+                 for x in h['isel']['grv']]
+    for t in rec_tiles + isel_tiles + pres_tiles + gpu_tiles:
+        t['counts'] = t['done'] + t.get('ready', 0)
     return [{
         'title': 'Host Targets',
-        'legend': [('on', 'Full / SAT+vec / OS'), ('rd', 'Active / Presenter / SAT'),
+        'legend': [('on', 'Full / SAT+vec / present'), ('rd', 'Active / Presenter / SAT'),
                    ('st', 'Scalar / Bring-up'), ('off', 'isel only')],
         'sections': [
-            {'title': 'Native Recompilers (src/rec/)', 'tiles': rec_tiles, 'layout': 'grid', 'tile': (124, 30)},
-            {'title': 'CPU isel Hosts (src/isel/)', 'tiles': isel_tiles, 'layout': 'grid', 'tile': (111, 30)},
+            {'title': 'Native Recompilers (src/rec/)', 'note': 'counted: full and active', 'tiles': rec_tiles, 'layout': 'grid', 'tile': (124, 30)},
+            {'title': 'CPU isel Hosts (src/isel/)', 'note': 'counted: derived (SAT) tiles; green: with vector tiles too',
+             'tiles': isel_tiles, 'layout': 'grid', 'tile': (111, 30)},
             {'title': 'Host OS Platforms (tools/ctil/resolute/)', 'tiles': os_tiles, 'layout': 'grid', 'tile': (124, 30)},
-            {'title': 'Host GPU Presenters (src/present/)', 'tiles': pres_tiles, 'layout': 'grid', 'tile': (111, 30)},
+            {'title': 'Host GPU Presenters (src/present/)', 'note': 'counted: with a raster path (green) or presenting (blue)',
+             'tiles': pres_tiles, 'layout': 'grid', 'tile': (111, 30)},
+            {'title': 'GPU & Shader isel Hosts (src/isel/)', 'note': 'counted: derived (SAT) tiles', 'tiles': gpu_tiles, 'layout': 'grid', 'tile': (111, 30)},
+            {'title': 'GRV Lowering Back Ends (src/isel/grv*.lisp)', 'tiles': grv_tiles, 'layout': 'grid',
+             'tile': (111, 30)},
         ],
     }]
 
@@ -521,11 +576,11 @@ def devices_panels(data, compact=False):
     }]
 
 
-def panels(data):
-    """overview treemap panels for progress.svg (and top of detail.svg)"""
+def panels(data, detail=False):
+    """overview treemap panels for progress.svg, and (DETAIL: every host layer by itself) top of detail.svg"""
     return (
         isas_panels(data)
-        + hosts_panels(data, compact=True)
+        + hosts_panels(data, compact=not detail)
         + [{'title': 'Core Systems (Components)',
             'legend': [('on', 'Present component'), ('off', 'Absent')],
             'sections': _system_category_sections(data)}]
@@ -590,7 +645,7 @@ def detail_panels(data):
             continue
         groups = v.get('groups') or {'': [v['done'], v['total']]}
         if len(groups) == 1:
-            single.append({'label': n, 'done': v['done'], 'total': v['total'],
+            single.append({'label': _isa_label(n, v), 'done': v['done'], 'total': v['total'],
                            'title': '%s (%s): %d/%d forms with semantics (%.1f%%)' % (n, v['kind'], v['done'],
                                                                                     v['total'],
                                                                                     render.pct(v['done'], v['total']))})
@@ -598,7 +653,7 @@ def detail_panels(data):
         tiles = [{'label': g or 'other', 'done': d, 'total': t,
                   'title': '%s, %s: %d/%d forms with semantics (%.1f%%)' % (n, g or 'other', d, t, render.pct(d, t))}
                  for g, (d, t) in sorted(groups.items())]
-        isa_secs.append({'title': '%s (%s)' % (n, v['kind']), 'tiles': tiles})
+        isa_secs.append({'title': '%s (%s)' % (_isa_label(n, v), v['kind']), 'tiles': tiles})
     isa_secs.append({'title': 'ISAs of one group', 'tiles': single,
                      'note': 'the tables give these no class or encoding family: a tile each'})
     return [{'title': 'OS functions in detail', 'sections': fn_secs,

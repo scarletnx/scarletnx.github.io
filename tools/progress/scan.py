@@ -301,9 +301,36 @@ def _isa_groups(tree, base, rule, forms, groups):
     return {n: out[n] for n in forms}
 
 
+def _set_apart(tree, base, rule, m):
+    """take the forms of each of RULE's 'apart' entries out of M's forms, into M['apart']: nothing is
+    dropped, each entry lists what it took"""
+    out = []
+    for a in rule.get('apart', []):
+        if a.get('custom'):
+            import custom
+            names = getattr(custom, a['custom'])(tree, base)
+        else:
+            names = set(pick(tree, base, a['pick']))
+        # 'unsem': only the named forms with no semantics (a name refused in one half may be described in another)
+        took = [f for f in m['forms'] if f in names and not (a.get('unsem') and f in m['done'])]
+        if not took:
+            continue
+        out.append({'key': a['key'], 'label': a['label'], 'total': len(took),
+                    'done': len(m['done'] & set(took)), 'todo': [f for f in took if f not in m['done']]})
+        m['forms'] = [f for f in m['forms'] if f not in set(took)]
+        m['done'] -= set(took)
+        m['groups'] = {f: m['groups'][f] for f in m['forms']}
+    m['apart'] = out
+    return m
+
+
 def measure_isa(tree, name, rule, base=None):
-    """one ISA: {'forms': [...], 'done': set, 'groups': {form: group}}; forms in table order"""
+    """one ISA: {'forms': [...], 'done': set, 'groups': {form: group}, 'apart': [...]}; forms in table order"""
     base = base or ('src/' + tree.sources.isas.get(name, 'isa/' + name))
+    return _set_apart(tree, base, rule, _measure_forms(tree, name, rule, base))
+
+
+def _measure_forms(tree, name, rule, base):
     if rule.get('custom'):
         import custom
         forms, done = getattr(custom, rule['custom'])(tree, base, rule)
@@ -576,29 +603,31 @@ def measure_isas(tree, rules):
         models = sorted({m for m, _ in tree.sources.models[name] if m in rules})
         subdirs = sorted(d for d in tree.dirs('src/' + isa_dir) if d in rules)
         if not rule and len(subdirs) > 1:
-            forms, done, groups = [], set(), {}
+            forms, done, groups, apart = [], set(), {}, []
             for sub_name in subdirs:
                 sub = measure_isa(tree, sub_name, rules[sub_name], base='src/%s/%s' % (isa_dir, sub_name))
+                apart += sub['apart']
                 for op in sub['forms']:
                     key = sub_name + '/' + op
                     forms.append(key)
                     groups[key] = sub_name
                     if op in sub['done']:
                         done.add(key)
-            out[name] = dict(forms=forms, done=done, groups=groups, kind=auto_kind(tree, name),
+            out[name] = dict(forms=forms, done=done, groups=groups, apart=apart, kind=auto_kind(tree, name),
                              auto='sub-isas ' + ', '.join(subdirs))
             continue
         if not rule and len(models) > 1:
-            forms, done, groups = [], set(), {}
+            forms, done, groups, apart = [], set(), {}, []
             for model in models:
                 sub = measure_isa(tree, name, rules[model])
+                apart += sub['apart']
                 for op in sub['forms']:
                     key = model + '/' + op
                     forms.append(key)
                     groups[key] = model
                     if op in sub['done']:
                         done.add(key)
-            out[name] = dict(forms=forms, done=done, groups=groups, kind=auto_kind(tree, name),
+            out[name] = dict(forms=forms, done=done, groups=groups, apart=apart, kind=auto_kind(tree, name),
                              auto='models ' + ', '.join(models))
             continue
         if rule is None:

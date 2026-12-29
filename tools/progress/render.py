@@ -10,10 +10,10 @@ from treemap import squarify
 
 WIDTH = 1000
 STYLE = '''<style>
-.bg{fill:#ffffff}.tx{fill:#1f2328;stroke:#ffffff}.on{fill:#2da44e}.rd{fill:#0969da}.st{fill:#bf8700}.off{fill:#c9d1d9}.gl{stroke:#ffffff}
+.bg{fill:#ffffff}.tx{fill:#1f2328;stroke:#ffffff}.on{fill:#2da44e}.rd{fill:#0969da}.st{fill:#bf8700}.off{fill:#c9d1d9}.ext{fill:#8250df}.nosource{fill:#bf3989}.gl{stroke:#ffffff}
 .lb{fill:#1f2328;stroke:#ffffff}.nt{fill:#59636e;stroke:none}
 @media (prefers-color-scheme:dark){.bg{fill:#0d1117}.tx{fill:#f0f6fc;stroke:#0d1117}.on{fill:#2ea043}.rd{fill:#4493f8}.st{fill:#d29922}
-.off{fill:#656c76}.gl{stroke:#0d1117}.lb{fill:#ffffff;stroke:#0d1117}.nt{fill:#9198a1}}
+.off{fill:#656c76}.ext{fill:#a371f7}.nosource{fill:#db61a2}.gl{stroke:#0d1117}.lb{fill:#ffffff;stroke:#0d1117}.nt{fill:#9198a1}}
 text{font-family:sans-serif;paint-order:stroke;stroke-linejoin:round}
 </style>'''
 
@@ -25,6 +25,12 @@ def pct(done, total):
 def heading(title, done, total):
     """the heading of a panel: 'Title: P% (done/total)'"""
     return '%s: %.2f%% (%d/%d)' % (title, pct(done, total), done, total)
+
+
+def counted(tiles):
+    """what a heading counts as done: a tile's 'counts' where it says one (a host that works but is not the best
+    tier is blue, and counted), else its done cells"""
+    return sum(t.get('counts', t['done']) for t in tiles)
 
 
 def esc(s):
@@ -82,7 +88,7 @@ class Svg:
                     self.out.append('<rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" class="%s"%s/>'
                                     % (x, y + full * ch, part * cw, ch, cls, extra))
 
-            shape(n, 'off')
+            shape(n, t.get('off', 'off'))
             if st > 0:
                 shape(min(n, d + rd + st), 'st')
             if rd > 0:
@@ -119,7 +125,7 @@ def _treemap_height(tiles, width):
 def section_box(svg, sec, x, y, w):
     """draw a section (its heading and its tiles) at X, Y, W wide; its height"""
     tiles = [t for t in sec['tiles'] if t['total'] > 0]
-    d = sum(t['done'] for t in tiles)
+    d = counted(tiles)
     n = sum(t['total'] for t in tiles)
     svg.text(x + 4, y + 17, heading(sec['title'], d, n), 15)
     if sec.get('note'):
@@ -151,7 +157,7 @@ def svg(panels, width=WIDTH):
 def draw_panels(s, panels, width, y=0):
     """draw PANELS into S from Y down, WIDTH wide; the y below them"""
     for p in panels:
-        d = sum(t['done'] for sec in p['sections'] for t in sec['tiles'])
+        d = sum(counted(sec['tiles']) for sec in p['sections'])
         n = sum(t['total'] for sec in p['sections'] for t in sec['tiles'])
         s.text(4, y + 24, heading(p['title'], d, n), 19, weight='bold')
         y += 32
@@ -290,7 +296,7 @@ def _detail_tile(s, t, x, y, cols, rows):
             s.out.append('<rect x="%d" y="%d" width="%d" height="%d" class="%s"%s/>'
                          % (x, top + full * CELL, part * CELL, CELL, cls, extra))
 
-    shape(n, 'off')
+    shape(n, t.get('off', 'off'))
     shape(d, 'on')
     shape(n, '', ' fill="url(#cg)" stroke="none"')
     s.out.append('</g>')
