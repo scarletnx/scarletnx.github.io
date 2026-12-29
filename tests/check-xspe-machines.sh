@@ -283,4 +283,21 @@ n '0x10|second-ch|'
 n '0x04|one-1|'
 n '0x08|one-2|'
 
+# many folders: the index is cut into pages under check-site.py's 64 KB
+src="$tmp/many/src"
+for i in $(seq 1 500); do
+    mkdir -p "$src/sys/machine$i"
+    echo "set(XSPE_MACHINE_NAME \"A machine with a long enough name, number $i\")" > "$src/sys/machine$i/machine.cmake"
+    printf '(defpackage :sys.machine%s (:use :cl :core))\n(in-package :sys.machine%s)\n(defunit u%s :body run)\n' $i $i $i > "$src/sys/machine$i/u.lisp"
+done
+many="$tmp/manysite/manual/xspe-machines"
+mkdir -p "$many/../xspe" "$many/../xspe-hooks" "$many/../xspe-progress"
+for p in "$tmp/manysite" "$many/../xspe" "$many/../xspe-hooks" "$many/../xspe-progress"; do
+    printf '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>x</title></head><body></body></html>\n' > "$p/index.html"
+done
+python3 tools/gen-xspe-machines.py "$tmp/many" "$many" > "$tmp/log4" 2>&1 || { tail "$tmp/log4"; fail "many folders: not status 0"; }
+[ -f "$many/index-2.html" ] || fail "many folders: the index is one page"
+grep -q 'href="machine500/"' "$many"/index*.html || fail "many folders: a row is lost"
+python3 tools/check-site.py "$tmp/manysite" > "$tmp/check4" || { head "$tmp/check4"; fail "many folders: check-site.py fails the pages"; }
+
 echo "check-xspe-machines: ok"

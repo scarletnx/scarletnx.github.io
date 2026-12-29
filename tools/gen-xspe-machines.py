@@ -1922,22 +1922,23 @@ def index_page(book, made, failed):
             'spaces (<code>DEFSPACE</code>). A shared chip has a page of its own, which the machines link. The numbers in brackets '
             'are the maps, devices and sets. How far each machine is otherwise: the <a href="../xspe-progress/">progress map</a>; '
             'what its software calls: the <a href="../xspe-hooks/">hooks</a>.</p>')
-    if machines:
-        body += f'<h2>Machines</h2><table class="fields">{header}{"".join(map(row, machines))}</table>'
-    if chips:
-        body += f'<h2>Shared parts</h2><table class="fields">{header}{"".join(map(row, chips))}</table>'
+    # the folders' tables are cut over pages (check-site.py's 64 KB), what follows them stands after the last row
+    sections = [(f'<h2>{t}</h2><table class="fields">{header}', '</table>', [row(f) for f in fs])
+                for t, fs in (('Machines', machines), ('Shared parts', chips)) if fs]
     if failed:
-        body += '<h2>Not made</h2><ul>' + ''.join(f'<li><a href="{tree.folders[r].out}/">{esc(r)}</a>: {esc(why)}</li>'
-                                                 for r, why in sorted(failed.items())) + '</ul>'
+        sections.append(('<h2>Not made</h2><ul>', '</ul>', [
+            f'<li><a href="{tree.folders[r].out}/">{esc(r)}</a>: {esc(why)}</li>' for r, why in sorted(failed.items())]))
     if none:
-        body += (f'<h2>Not declared yet</h2><p>Machines with none of these forms, whose maps and registers are code ({len(none)}): '
-                 + ', '.join(esc(f.out) + parts(f) for f in none) + '.</p>')
+        sections.append(('', '', [
+            f'<h2>Not declared yet</h2><p>Machines with none of these forms, whose maps and registers are code ({len(none)}): '
+            + ', '.join(esc(f.out) + parts(f) for f in none) + '.</p>']))
     if unread:
-        body += ('<h2>Forms not shown</h2><p>Other forms of <code>src/core</code> and <code>src/lib</code> in these folders, '
-                 'which no page here shows (how often):</p><p>' + ', '.join(
-                     f'<a href="{book.pages.src(*tree.defined[h][0])}"><code>{esc(h)}</code></a> ({n})'
-                     for h, n in sorted(unread.items())) + '</p>')
-    site.page('index.html', SECTION, [], body)
+        sections.append(('', '', [
+            '<h2>Forms not shown</h2><p>Other forms of <code>src/core</code> and <code>src/lib</code> in these folders, '
+            'which no page here shows (how often):</p><p>' + ', '.join(
+                f'<a href="{book.pages.src(*tree.defined[h][0])}"><code>{esc(h)}</code></a> ({n})'
+                for h, n in sorted(unread.items())) + '</p>']))
+    book.pages.write('index', SECTION, [], body, sections)
     return unread
 
 
