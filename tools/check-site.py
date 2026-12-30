@@ -28,6 +28,9 @@ The driver bugs (manual/driver-bugs/) are one table, which sort.js sorts by a co
 The xspe models (manual/xspe/, tools/gen-xspe.py) show each definition's encoding diagram and its Lisp, and xspe's
 hooks (manual/xspe-hooks/, tools/gen-xspe-hooks.py) a system's groups of functions in tables, and xspe's machines
 (manual/xspe-machines/, tools/gen-xspe-machines.py) a machine's address maps and registers: a page up to 64 KB.
+
+Pencil (manual/pencil/, copied from xspe's tools/pencil/web/) is the static wiring map and audit viewer: its HTML
+stays at 16 KB, with inline SVG for the diagram and its own styles.css and app.js capped in MANUAL_CAPS.
 """
 import glob
 import html.parser
@@ -38,7 +41,9 @@ MAX_BYTES = 16 * 1024
 NEW_ELEMENTS = {'canvas', 'video', 'audio', 'picture', 'iframe', 'svg'}
 MANUAL = 'manual/'
 MANUAL_CAPS = {'manual/manual.css': 4 * 1024, 'manual/search.js': 8 * 1024, 'manual/sort.js': 4 * 1024,
-               'manual/cs-book/book.css': 4 * 1024}
+               'manual/cs-book/book.css': 4 * 1024,
+               'manual/pencil/styles.css': 32 * 1024,  # 3-theme wiring canvas, inspector, and tables (~23 KB)
+               'manual/pencil/app.js': 64 * 1024}      # zero-dep SVG layout, pan/zoom/minimap, audit, Wasm (~47 KB)
 BOOK = 'manual/cs-book/'
 BOOK_MAX_BYTES = 64 * 1024
 DRIVER_BUGS = 'manual/driver-bugs/'  # its one table, sortable (sort.js), up to DRIVER_BUGS_MAX_BYTES
@@ -47,13 +52,14 @@ XSPE = 'manual/xspe/'  # the xspe models: diagrams and Lisp, up to XSPE_MAX_BYTE
 XSPE_HOOKS = 'manual/xspe-hooks/'  # xspe's hooks: tables of a group's functions, up to XSPE_MAX_BYTES
 XSPE_MACHINES = 'manual/xspe-machines/'  # xspe's machines: tables of their maps and registers, up to XSPE_MAX_BYTES
 XSPE_MAX_BYTES = 64 * 1024
+PENCIL = 'manual/pencil/'  # Pencil wiring map & audit viewer: inline SVG, styles.css, app.js
 BOOK_MATHJAX = 'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js'
 
 
 class Page(html.parser.HTMLParser):
-    def __init__(self, path, manual=False, book=False):
+    def __init__(self, path, manual=False, book=False, pencil=False):
         super().__init__(convert_charrefs=True)
-        self.path, self.failures, self.manual, self.book, self.in_script = path, [], manual, book, False
+        self.path, self.failures, self.manual, self.book, self.pencil, self.in_script = path, [], manual, book, pencil, False
 
     def fail(self, what):
         self.failures.append(f'{self.path}:{self.getpos()[0]}: {what}')
@@ -69,7 +75,7 @@ class Page(html.parser.HTMLParser):
             self.in_script = True
         if tag == 'style':
             self.fail('a <style>: the site has no CSS')
-        if tag in NEW_ELEMENTS and not (self.book and tag == 'svg'):
+        if tag in NEW_ELEMENTS and not ((self.book or self.pencil) and tag == 'svg'):
             self.fail(f'a <{tag}>, which an old browser does not draw')
         for name, value in attrs:
             value = (value or '').strip().lower()
@@ -81,9 +87,11 @@ class Page(html.parser.HTMLParser):
                 self.fail('a javascript: link: the site has no JavaScript')
         if tag == 'link' and 'stylesheet' in (dict(attrs).get('rel') or '').lower():
             href = dict(attrs).get('href') or ''
-            if not self.manual or not (href.endswith('manual.css') if not self.book else href == 'book.css'):
+            want = 'book.css' if self.book else 'styles.css' if self.pencil else 'manual.css'
+            ok = href == want if (self.book or self.pencil) else href.endswith(want)
+            if not self.manual or not ok:
                 self.fail('a stylesheet: the site has no CSS' if not self.manual else
-                          'a stylesheet other than ' + ('book.css' if self.book else 'manual.css'))
+                          'a stylesheet other than ' + want)
 
     def handle_endtag(self, tag):
         if tag == 'script':
@@ -98,7 +106,8 @@ def check(path, root):
     data = open(path, 'rb').read()
     rel = os.path.relpath(os.path.abspath(path), root).replace(os.sep, '/')
     book = ('/' + rel).find('/' + BOOK) >= 0
-    page = Page(path, ('/' + rel).find('/' + MANUAL) >= 0, book)
+    pencil = ('/' + rel).find('/' + PENCIL) >= 0
+    page = Page(path, ('/' + rel).find('/' + MANUAL) >= 0, book, pencil)
     cap = (BOOK_MAX_BYTES if book else DRIVER_BUGS_MAX_BYTES if ('/' + rel).find('/' + DRIVER_BUGS) >= 0
            else XSPE_MAX_BYTES if any(('/' + rel).find('/' + p) >= 0 for p in (XSPE, XSPE_HOOKS, XSPE_MACHINES)) else MAX_BYTES)
     if len(data) > cap:
