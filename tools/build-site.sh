@@ -48,6 +48,10 @@ python3 tools/gen-notes.py dd "$out"
 ran tools/gen-notes.py $? manual/dd
 python3 tools/gen-xspe.py "$xspe" "$out/manual/xspe"
 ran tools/gen-xspe.py $? manual/xspe
+if [ -d "$xspe/tools/pencil/web" ]; then
+    mkdir -p "$out/manual/pencil" && cp -R "$xspe/tools/pencil/web/." "$out/manual/pencil/"
+    ran "cp tools/pencil/web" $? manual/pencil
+fi
 # the progress map: its history from XSPE_PROGRESS_HISTORY (history.json, kept between runs) when it is set
 if [ -n "$XSPE_PROGRESS_HISTORY" ]; then
     python3 tools/gen-progress.py "$xspe" "$out/manual/xspe-progress" --history "$XSPE_PROGRESS_HISTORY"

@@ -30,4 +30,21 @@ out=$(python3 tools/check-site.py "$tmpd")
 case "$out" in *driver-bugs*) rm -rf "$tmpd"; echo "manual/driver-bugs: 60 KB refused"; exit 1 ;; esac
 case "$out" in *other/index.html*) ;; *) rm -rf "$tmpd"; echo "manual/other: 60 KB passed"; exit 1 ;; esac
 rm -rf "$tmpd"
+# Pencil (manual/pencil/): styles.css, app.js and inline svg allowed, HTML capped at 16 KB, no inline style/script or external script
+tmpp=$(mktemp -d) || exit 1
+mkdir -p "$tmpp/manual/pencil"
+cat > "$tmpp/manual/pencil/index.html" <<'EOF'
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Pencil</title><link rel="stylesheet" href="styles.css"></head><body><svg width="10" height="10"></svg><script type="module" src="app.js"></script></body></html>
+EOF
+printf 'body{}\n' > "$tmpp/manual/pencil/styles.css"
+printf 'export {};\n' > "$tmpp/manual/pencil/app.js"
+python3 tools/check-site.py "$tmpp" >/dev/null || { rm -rf "$tmpp"; echo "manual/pencil ok failed"; exit 1; }
+cat > "$tmpp/manual/pencil/bad.html" <<'EOF'
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Bad</title><link rel="stylesheet" href="other.css"></head><body style="color:red"><canvas></canvas><script src="https://example.com/a.js"></script></body></html>
+EOF
+out=$(python3 tools/check-site.py "$tmpp/manual/pencil/bad.html") && { rm -rf "$tmpp"; echo "manual/pencil/bad.html passed"; exit 1; }
+for what in 'stylesheet other than styles.css' 'style attribute' '<canvas>' 'script from https://example.com'; do
+    case "$out" in *"$what"*) ;; *) rm -rf "$tmpp"; echo "manual/pencil/bad.html: no failure for $what"; exit 1 ;; esac
+done
+rm -rf "$tmpp"
 echo "check-site: passed"
