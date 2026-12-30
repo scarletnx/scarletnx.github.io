@@ -1832,6 +1832,7 @@ class Book:
             ('Instruction sets', ', '.join(self.model(folder, g) for g in guests)),
             ('Parts from other folders', ', '.join(link(f) for f in shared)),
             ('In the machines', ', '.join(link(f) for f in users)),
+            ('Wiring', f'<a href="{ups}../pencil/?kit={esc(folder.out)}">xspe pencil map</a>' if folder.machine else ''),
             ('Sources', f'<a class="src" href="{REPO}/tree/{self.site.commit or "main"}/src/{folder.rel}">src/{esc(folder.rel)}'
                         '</a>')])
 
@@ -1921,7 +1922,8 @@ def index_page(book, made, failed):
             'unified step kernels (<code>DEFINE-STEP</code>, <code>DEFINE-KERNEL</code>), units (<code>DEFUNIT</code>) and address '
             'spaces (<code>DEFSPACE</code>). A shared chip has a page of its own, which the machines link. The numbers in brackets '
             'are the maps, devices and sets. How far each machine is otherwise: the <a href="../xspe-progress/">progress map</a>; '
-            'what its software calls: the <a href="../xspe-hooks/">hooks</a>.</p>')
+            'what its software calls: the <a href="../xspe-hooks/">hooks</a>; how each console is wired together: '
+            'the <a href="../pencil/">xspe pencil map</a>.</p>')
     # the folders' tables are cut over pages (check-site.py's 64 KB), what follows them stands after the last row
     sections = [(f'<h2>{t}</h2><table class="fields">{header}', '</table>', [row(f) for f in fs])
                 for t, fs in (('Machines', machines), ('Shared parts', chips)) if fs]
