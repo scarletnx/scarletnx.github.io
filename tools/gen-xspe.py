@@ -1935,21 +1935,46 @@ class Model:
 
     def fill(self, h, exp):
         var = self.table_vars[h]
-        cur = self.lisp.vars.get(var)
-        cur = [] if cur is None or null(cur) else cur
-        for x in walk_forms(exp):
-            if head(x) == 'setq' and len(x) == 3 and lname(x[1]) == var and head(x[2]) == 'cons':
-                row = self.lisp.eval(x[2][1], Env())
+        def run(x, env):
+            hx = head(x)
+            if hx == 'eval-when':
+                for y in x[2:]:
+                    run(y, env)
+            elif hx == 'progn':
+                for y in x[1:]:
+                    run(y, env)
+            elif hx in ('let', 'let*') and len(x) > 1 and isinstance(x[1], list):
+                sub = Env(env)
+                for b in x[1]:
+                    if isinstance(b, list) and b:
+                        k = lname(b[0])
+                        src = sub if hx == 'let*' else env
+                        sub[k] = self.lisp.eval(b[1], src) if len(b) > 1 else NIL
+                    elif isinstance(b, Sym):
+                        sub[lname(b)] = NIL
+                for y in x[2:]:
+                    run(y, sub)
+            elif hx == 'setq' and len(x) == 3 and lname(x[1]) == var and head(x[2]) == 'cons':
+                cur = self.lisp.vars.get(var)
+                cur = [] if cur is None or null(cur) else cur
+                row = self.lisp.eval(x[2][1], env)
                 rm = x[2][2]
                 if head(rm) == 'remove':
                     cur = [r for r in cur if not eql(r[0], row[0])]
                 elif head(rm) == 'remove-if':  # by the name and the models (the third), as the lambda compares
                     cur = [r for r in cur if not (eql(r[0], row[0]) and equal(r[2], row[2]))]
                 self.lisp.vars[var] = [row] + cur
-                return
-            if head(x) == 'push' and len(x) == 3 and lname(x[2]) == var:
-                self.lisp.vars[var] = [self.lisp.eval(x[1], Env())] + cur
-                return
+            elif hx == 'push' and len(x) == 3 and lname(x[2]) == var:
+                cur = self.lisp.vars.get(var)
+                cur = [] if cur is None or null(cur) else cur
+                self.lisp.vars[var] = [self.lisp.eval(x[1], env)] + cur
+            elif hx == 'setf' and len(x) == 3 and head(x[1]) == 'gethash':
+                self.lisp.eval(x, env)
+            elif isinstance(x, list):
+                for y in x[1:]:
+                    if isinstance(y, list):
+                        run(y, env)
+        run(exp, Env())
 
     # -- encodings as the ISA's own functions build them --
     def rows(self, table, name):
@@ -1997,7 +2022,7 @@ TABLE_USERS = {'defa64': 'defa64enc', 'defa32': 'defa32enc', 'deft32': 'defa32en
                'defsm53': 'defsm53enc', 'defsm86': 'defsm86enc', 'defsm89': 'defsm89enc', 'defalpha': 'defalphaenc',
                'defm68k': 'defm68kenc', 'defpdp11': 'defpdp11enc', 'defsh': 'defshenc', 'defvax': 'defvaxenc',
                'defgcdsp': 'defgcdspenc', 'defgcdspx': 'defgcdspext', 'defrv': 'defrvenc', 'defmips': 'defmipsenc',
-               'defps': 'defppcenc'}
+               'defps': 'defppcenc', 'defs390': 'defs390enc', 'deftricore': 'deftricoreenc'}
 
 
 def models_label(kw):
@@ -3016,8 +3041,10 @@ class Counts:
         if not b.items:
             self.entries += 1
             self.none += 1
-            self.reasons[short_reason(b.reason)] += 1
-            self.examples.setdefault(short_reason(b.reason), lisp_text(b.f)[:70])
+            name = lname(b.f[1]) if isinstance(b.f, list) and len(b.f) > 1 and isinstance(b.f[1], (Sym, str)) else ''
+            r = short_reason(b.reason, name)
+            self.reasons[r] += 1
+            self.examples.setdefault(r, lisp_text(b.f)[:70])
 
 
 def short_reason(r, name=''):
@@ -3126,19 +3153,46 @@ def model(site, xspe, isa, core):
     table = ('<table class="fields"><tr><th>File</th><th>Definitions</th><th>Other</th><th>What</th></tr>' + ''.join(
         f'<tr><td>{file_cell(r, b)}</td><td>{n}</td><td>{h}</td><td>{html.escape(d)}</td></tr>'
         for r, b, n, h, d in rows) + '</table>')
+    unread_rows = [f'<tr><td>{n}</td><td>{html.escape(r)}</td></tr>' for r, n in c.reasons.most_common()]
     unread = ''
-    if c.reasons:
+    if unread_rows:
         unread = ('<h2>Not read</h2>\n<p>What this manual shows with its Lisp alone, and why:</p>\n'
-                  '<table class="fields"><tr><th>Entries</th><th>Why</th></tr>' + ''.join(
-                      f'<tr><td>{n}</td><td>{html.escape(r)}</td></tr>' for r, n in c.reasons.most_common()) +
+                  '<table class="fields"><tr><th>Entries</th><th>Why</th></tr>' + ''.join(unread_rows) +
                   '</table>')
     summary = (f'{c.entries} definitions in {len(rows)} files, {c.diagrams} with an encoding diagram'
                + (f' and {c.links} with a link to theirs' if c.links else '')
                + (f'; {c.rows} entries of generated tables, {c.row_diagrams} with a diagram' if c.rows else '')
                + (f'; {c.facts} with their encoding or fields as a table' if c.facts else '')
                + (f'; {c.none} not read' if c.none else '') + '.')
-    head_body = (f'<h1>{html.escape(isa)}</h1>\n<p>{summary} <a href="{REPO}/tree/{site.commit or "main"}/src/{directory}">'
-                 f'src/{directory}</a></p>\n<h2>Files</h2>\n{table}\n{unread}')
+    top_body = (f'<h1>{html.escape(isa)}</h1>\n<p>{summary} <a href="{REPO}/tree/{site.commit or "main"}/src/{directory}">'
+                f'src/{directory}</a></p>\n<h2>Files</h2>\n{table}')
+    head_body = f'{top_body}\n{unread}' if unread else top_body
+    if unread_rows and len(head_body.encode('utf-8')) > PAGE_MAX:
+        # split a long Not read table onto its own page(s) so {isa}/index.html stays under check-site.py's 64 KB limit
+        uchunks, ucur, usize = [], [], 0
+        for row_html in unread_rows:
+            n = len(row_html.encode('utf-8'))
+            if ucur and usize + n > PAGE_MAX - 2048:
+                uchunks.append(''.join(ucur))
+                ucur, usize = [], 0
+            ucur.append(row_html)
+            usize += n
+        if ucur:
+            uchunks.append(''.join(ucur))
+        for k, uch in enumerate(uchunks):
+            prel = 'not-read.html' if k == 0 else f'not-read-{k + 1}.html'
+            nav = ''
+            if len(uchunks) > 1:
+                nav = '<p class="nav">Page ' + ' '.join(
+                    (f'<b>{j + 1}</b>' if j == k else
+                     f'<a href="not-read.html">{j + 1}</a>' if j == 0 else f'<a href="not-read-{j + 1}.html">{j + 1}</a>')
+                    for j in range(len(uchunks))) + '</p>'
+            ubody = (f'<h1>{html.escape(isa)}: Not read</h1>\n'
+                     '<p>What this manual shows with its Lisp alone, and why:</p>\n'
+                     f'{nav}\n<table class="fields"><tr><th>Entries</th><th>Why</th></tr>{uch}</table>\n{nav}')
+            site.page(f'{isa}/{prel}', f'{isa}: Not read', [(f'{isa}/', isa)], ubody)
+        head_body = (f'{top_body}\n<h2>Not read</h2>\n'
+                     f'<p><a href="not-read.html">{len(unread_rows)} reasons ({c.none} entries)</a></p>')
     body = f'{head_body}\n<h2>README</h2>\n{readme}' if readme else head_body
     if readme and len(body.encode('utf-8')) > PAGE_MAX:
         # split a long README onto its own page(s) so {isa}/index.html stays under check-site.py's 64 KB limit

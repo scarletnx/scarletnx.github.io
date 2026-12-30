@@ -9,7 +9,7 @@ fail() { echo "check-xspe: $*"; exit 1; }
 tmp=$(mktemp -d) || exit 1
 trap '[ -n "$KEEP" ] || rm -rf "$tmp"' EXIT
 isa="$tmp/xspe/src/isa"
-mkdir -p "$isa/demo/gen" "$isa/broken" "$isa/x86" "$isa/sm86/gen" "$isa/gcn/gen" "$isa/i915/gen"
+mkdir -p "$isa/demo/gen" "$isa/broken" "$isa/x86" "$isa/sm86/gen" "$isa/gcn/gen" "$isa/i915/gen" "$isa/s390/gen" "$isa/noisy"
 cat > "$isa/demo/README.md" <<'EOF'
 # src/isa/demo: a demo ISA
 
@@ -95,6 +95,37 @@ cat > "$isa/i915/gen/cmds.lisp" <<'EOF'
   ("MI Command Opcode" 23 28 "uint" :default 0)
   ("Command Type" 29 31 "uint" :default 0))
 EOF
+# S/390: a hash-table-backed encoding table (let + setf gethash) and DEFS390 user
+cat > "$isa/s390/defs390.lisp" <<'EOF'
+(defvar *s390-encodings* nil)
+(defvar *s390-enc-by-name* (make-hash-table :test 'eq))
+(defmacro defs390enc (name encoding &key len)
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (let ((entry (list ',name ,encoding ,len)))
+       (setq *s390-encodings* (cons entry (remove ',name *s390-encodings* :key #'first)))
+       (setf (gethash ',name *s390-enc-by-name*) entry))
+     ',name))
+(defmacro defs390 (name &rest opts-and-body)
+  (let ((e (gethash name *s390-enc-by-name*)))
+    (unless e (error "DEFS390 ~S: no such encoding" name))
+    `(definsn s390 ,name ,(second e) ,@opts-and-body)))
+(defmacro defs390-hash (name)
+  (let ((e (gethash name *s390-enc-by-name*)))
+    (unless e (error "DEFS390-HASH ~S: missing from hash table" name))
+    `(definsn s390 ,name ,(second e))))
+EOF
+printf '(defs390enc ar "00011010 r1:4 r2:4" :len 2)\n' > "$isa/s390/gen/opcodes.lisp"
+printf '(defs390 ar (:doc "Add Register") nil)\n(defs390-hash ar)\n' > "$isa/s390/alu.lisp"
+printf 'list(APPEND XSPE_LISP\n    ${CMAKE_CURRENT_LIST_DIR}/defs390.lisp\n    ${CMAKE_CURRENT_LIST_DIR}/gen/opcodes.lisp\n    ${CMAKE_CURRENT_LIST_DIR}/alu.lisp)\n' \
+    > "$isa/s390/files.cmake"
+# many distinct unread reasons: Not read is cut onto not-read.html (-2.html ...) under 64 KB
+python3 - "$isa/noisy/many.lisp" <<'EOF'
+import sys
+lines = ['(defmacro defnoisy (n msg) (error "noisy failure: ~A" msg))']
+lines += [f'(defnoisy i{k} "distinct unread reason number {k} with enough text to overflow a single index page")'
+          for k in range(700)]
+open(sys.argv[1], 'w').write('\n'.join(lines) + '\n')
+EOF
 mkdir -p "$tmp/xspe/src/lib/libc" "$tmp/xspe/tools/xcc/src" "$tmp/xspe/tools/xcc/rust" "$tmp/xspe/tools/xcc/cxx"
 printf ';;;; string.lisp - <string.h>\n(deflibc "memcpy" () nil)\n' > "$tmp/xspe/src/lib/libc/string.lisp"
 printf ';;;; stdio.lisp - <stdio.h>\n(defcfun "fopen" () nil)\n' > "$tmp/xspe/src/lib/libc/stdio.lisp"
@@ -170,6 +201,10 @@ assert r[0] == '1 0 0 0 0 0 0 0 1 sdst/7 ssrc1/8 ssrc0/8', r[0]
 r = rows('i915/gen-cmds.html', 'MI_NOOP')
 assert r[0].startswith('0 0 0 0 0 0 0 0 0 Identification Number Register Write Enable Identification Number/22'), r[0]
 EOF
+grep -q 'class="regdiagram"' "$out/s390/alu.html" || fail "s390: DEFS390 has no encoding diagram"
+grep -q 'not read' "$out/s390/index.html" && fail "s390: DEFS390 had unread entries"
+[ -f "$out/noisy/not-read.html" ] && [ -f "$out/noisy/not-read-2.html" ] || fail "noisy: Not read table was not split"
+grep -q 'href="not-read.html"' "$out/noisy/index.html" || fail "noisy: index does not link not-read.html"
 cp tools/manual/manual.css "$tmp/site/manual/" 2>/dev/null
 python3 tools/check-site.py "$tmp/site" > "$tmp/check" || { cat "$tmp/check"; fail "check-site.py fails the pages"; }
 echo "check-xspe: ok"
