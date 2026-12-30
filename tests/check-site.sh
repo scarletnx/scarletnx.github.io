@@ -47,4 +47,44 @@ for what in 'stylesheet other than styles.css' 'style attribute' '<canvas>' 'scr
     case "$out" in *"$what"*) ;; *) rm -rf "$tmpp"; echo "manual/pencil/bad.html: no failure for $what"; exit 1 ;; esac
 done
 rm -rf "$tmpp"
+# Pencil's data: unpacked when right, none of it when broken or over a cap, and check-site.py caps it
+tmpq=$(mktemp -d) || exit 1
+python3 - "$tmpq" <<'EOF' || { rm -rf "$tmpq"; echo "pencil-data failed"; exit 1; }
+import io, json, os, subprocess, sys, tarfile
+tmp = sys.argv[1]
+def asset(name, files):
+    path = os.path.join(tmp, name)
+    with tarfile.open(path, 'w:gz') as tar:
+        for n, data in files.items():
+            info = tarfile.TarInfo(n)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return path
+index = json.dumps({'kits': [{'kit': 'toy', 'file': 'data/toy.json'}]}).encode()
+good = {'./index.json': index, './toy.json': b'{}', './toy.svg': b'<svg/>', './audit.json': b'[' + b' ' * 300000 + b']',
+        './follow-add.html': b'<script></script>', '../up.json': b'{}'}
+def run(name, path):
+    site = os.path.join(tmp, name)
+    got = subprocess.run([sys.executable, 'tools/pencil-data.py', path, site], capture_output=True, text=True,
+                         env={k: v for k, v in os.environ.items() if k != 'GITHUB_ACTIONS'})
+    data = os.path.join(site, 'manual/pencil/data')
+    return got, sorted(os.listdir(data)) if os.path.isdir(data) else []
+got, files = run('good', asset('good.tar.gz', good))
+assert got.returncode == 0 and files == ['audit.json', 'index.json', 'toy.json', 'toy.svg'], (got, files)
+assert not os.path.exists(os.path.join(tmp, 'good/manual/pencil/up.json'))
+open(os.path.join(tmp, 'garbage'), 'wb').write(b'not an archive')
+bad = {'absent': os.path.join(tmp, 'none'), 'garbage': os.path.join(tmp, 'garbage'),
+       'noindex': asset('a.tar.gz', {'toy.json': b'{}'}),
+       'gone': asset('b.tar.gz', {'index.json': index}),
+       'badjson': asset('c.tar.gz', {**good, './toy.json': b'{'}),
+       'big': asset('d.tar.gz', {**good, './toy.json': b'"' + b'x' * 140000 + b'"'})}
+for name, path in bad.items():
+    got, files = run(name, path)
+    assert got.returncode == 0 and not files and 'keeps its example data' in got.stderr, (name, got, files)
+check = lambda: subprocess.run([sys.executable, 'tools/check-site.py', os.path.join(tmp, 'good')], capture_output=True, text=True)
+assert check().returncode == 0, check().stdout
+open(os.path.join(tmp, 'good/manual/pencil/data/toy.json'), 'wb').write(b' ' * 140000)
+assert check().returncode == 1 and 'toy.json' in check().stdout, check().stdout
+EOF
+rm -rf "$tmpq"
 echo "check-site: passed"
