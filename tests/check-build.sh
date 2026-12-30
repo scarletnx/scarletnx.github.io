@@ -40,13 +40,18 @@ for part in $(grep -o 'href="manual/[^"]*/"' index.html | sed 's/^href="//; s|"$
     [ -f "$tmp/c/${part}index.html" ] || fail "no checkout: nothing at $part"
 done
 
-# a page over the size: its part goes, the rest stays
-mkdir -p "$tmp/d/manual/big" "$tmp/d/manual/fine"
+# a page over the size: only that failing page is replaced, sibling pages and other manuals stay
+mkdir -p "$tmp/d/manual/big/sub" "$tmp/d/manual/fine"
 cp tests/pages/manual/ok.html "$tmp/d/manual/fine/index.html"
-python3 -c 'import sys; open(sys.argv[1], "w").write("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>x</title></head><body><p>" + "x" * 20000 + "</p></body></html>")' "$tmp/d/manual/big/index.html"
+cp tests/pages/manual/ok.html "$tmp/d/manual/big/index.html"
+cp tests/pages/manual/ok.html "$tmp/d/manual/big/keep.html"
+python3 -c 'import sys; open(sys.argv[1], "w").write("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>x</title></head><body><p>" + "x" * 20000 + "</p></body></html>")' "$tmp/d/manual/big/sub/index.html"
 python3 tools/check-site.py --drop "$tmp/d" >/dev/null
 [ $? = 3 ] || fail "--drop: not status 3"
-grep -q 'Not made this time' "$tmp/d/manual/big/index.html" || fail "--drop: the big page's part stays"
+grep -q 'Not made this time' "$tmp/d/manual/big/sub/index.html" || fail "--drop: the big page stays"
+grep -q 'href="../../../"' "$tmp/d/manual/big/sub/index.html" || fail "--drop: stand-in link to root is wrong"
+cmp -s tests/pages/manual/ok.html "$tmp/d/manual/big/index.html" || fail "--drop: sibling manual index went"
+cmp -s tests/pages/manual/ok.html "$tmp/d/manual/big/keep.html" || fail "--drop: sibling page went"
 cmp -s tests/pages/manual/ok.html "$tmp/d/manual/fine/index.html" || fail "--drop: a part that passes went"
 python3 tools/check-site.py "$tmp/d" >/dev/null || fail "--drop: the site still fails"
 echo "check-build: passed"

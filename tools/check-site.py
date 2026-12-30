@@ -164,16 +164,18 @@ def drop(site):
         failures = check(path, root)
         if not failures:
             continue
-        part = part_of(os.path.relpath(path, root).replace(os.sep, '/'))
-        if part is None:
+        rel = os.path.relpath(path, root).replace(os.sep, '/')
+        if part_of(rel) is None:
             fatal += failures
         else:
-            bad.setdefault(part, []).extend(failures)
-    for part, failures in sorted(bad.items(), key=lambda kv: kv[0] == 'manual'):  # the manuals' index last
+            bad[rel] = failures
+    for rel, failures in sorted(bad.items()):
         print('\n'.join(failures))
-        print(f'check-site: {part}/ is put out of the site: {len(failures)} failure(s)')
-        stand_in.stand_in(root, part, f'{len(failures)} of its pages failed tools/check-site.py, the first: '
-                                      f'{os.path.relpath(failures[0], root)}')
+        print(f'check-site: {rel} is put out of the site: {len(failures)} failure(s)')
+        first = failures[0]
+        if first.startswith(root + os.sep):
+            first = first[len(root) + 1:]
+        stand_in.stand_in_page(root, rel, f'this page failed tools/check-site.py ({len(failures)} failure(s)): {first}')
     if fatal:
         print('\n'.join(fatal))
         return 1
