@@ -47,8 +47,8 @@ MANUAL_CAPS = {'manual/manual.css': 4 * 1024, 'manual/search.js': 8 * 1024, 'man
 BOOK = 'manual/cs-book/'
 # Pencil's data (manual/pencil/data/, tools/pencil-data.py): what the page fetches, one file at a time, when it is asked for.
 # audit.json is every finding of the whole tree (316 KB on 30/12): 1 MB. A kit's JSON is its parts and links (under 30 KB
-# for the largest measured) and index.json one line for each of some 150 machines: 128 KB, as the SVGs beside them (kit.py
-# keeps its own under 64 KB). Together, some 150 machines: 24 MB.
+# for the largest measured) and index.json one line for each of 137 machines: 128 KB, as the SVGs beside them (kit.py
+# keeps its own under 64 KB). Together, 137 machines: 24 MB.
 PENCIL_DATA = 'manual/pencil/data/'
 PENCIL_DATA_MAX_BYTES = 128 * 1024
 PENCIL_AUDIT_MAX_BYTES = 1024 * 1024
