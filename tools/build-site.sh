@@ -8,7 +8,9 @@
 # (tools/gen-xspe.py, from an xspe checkout, XSPE, ./xspe when not named) in manual/xspe/, xspe's progress map
 # (tools/gen-progress.py, from the same checkout; its history kept in XSPE_PROGRESS_HISTORY when set) in
 # manual/xspe-progress/, xspe's HLE hooks (tools/gen-xspe-hooks.py, from the same checkout) in manual/xspe-hooks/,
-# and xspe's machines (tools/gen-xspe-machines.py, from the same checkout) in manual/xspe-machines/.
+# and xspe's machines (tools/gen-xspe-machines.py, from the same checkout) in manual/xspe-machines/, and Pencil's page
+# (copied from the checkout's tools/pencil/web) in manual/pencil/ with its data from the asset PENCIL_ASSET names
+# (tools/pencil-data.py).
 # Then tools/check-site.py checks every page of it. Nothing it makes is committed: .github/workflows/site.yml runs
 # it and deploys OUT.
 #
@@ -51,6 +53,11 @@ ran tools/gen-xspe.py $? manual/xspe
 if [ -d "$xspe/tools/pencil/web" ]; then
     mkdir -p "$out/manual/pencil" && cp -R "$xspe/tools/pencil/web/." "$out/manual/pencil/"
     ran "cp tools/pencil/web" $? manual/pencil
+    # its data, when the workflow fetched it (PENCIL_ASSET); without it the page shows its example
+    if [ -n "$PENCIL_ASSET" ]; then
+        python3 tools/pencil-data.py "$PENCIL_ASSET" "$out"
+        ran tools/pencil-data.py $? manual/pencil
+    fi
 fi
 # the progress map: its history from XSPE_PROGRESS_HISTORY (history.json, kept between runs) when it is set
 if [ -n "$XSPE_PROGRESS_HISTORY" ]; then

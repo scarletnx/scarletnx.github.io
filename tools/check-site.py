@@ -45,6 +45,14 @@ MANUAL_CAPS = {'manual/manual.css': 4 * 1024, 'manual/search.js': 8 * 1024, 'man
                'manual/pencil/styles.css': 32 * 1024,  # 3-theme wiring canvas, inspector, and tables (~23 KB)
                'manual/pencil/app.js': 64 * 1024}      # zero-dep SVG layout, pan/zoom/minimap, audit, Wasm (~47 KB)
 BOOK = 'manual/cs-book/'
+# Pencil's data (manual/pencil/data/, tools/pencil-data.py): what the page fetches, one file at a time, when it is asked for.
+# audit.json is every finding of the whole tree (316 KB on 30/12): 1 MB. A kit's JSON is its parts and links (under 30 KB
+# for the largest measured) and index.json one line for each of some 150 machines: 128 KB, as the SVGs beside them (kit.py
+# keeps its own under 64 KB). Together, some 150 machines: 24 MB.
+PENCIL_DATA = 'manual/pencil/data/'
+PENCIL_DATA_MAX_BYTES = 128 * 1024
+PENCIL_AUDIT_MAX_BYTES = 1024 * 1024
+PENCIL_DATA_TOTAL = 24 * 1024 * 1024
 BOOK_MAX_BYTES = 64 * 1024
 DRIVER_BUGS = 'manual/driver-bugs/'  # its one table, sortable (sort.js), up to DRIVER_BUGS_MAX_BYTES
 DRIVER_BUGS_MAX_BYTES = 128 * 1024
@@ -117,6 +125,23 @@ def check(path, root):
     return page.failures
 
 
+def pencil_cap(name):
+    return PENCIL_AUDIT_MAX_BYTES if name == 'audit.json' else PENCIL_DATA_MAX_BYTES
+
+
+def pencil_data(root):
+    """the failures of Pencil's data files under the site ROOT"""
+    out, total = [], 0
+    for path in sorted(glob.glob(os.path.join(root, PENCIL_DATA, '*'))):
+        size, cap = os.path.getsize(path), pencil_cap(os.path.basename(path))
+        total += size
+        if size > cap:
+            out.append(f'{path}:1: {size} bytes, over {cap}: Pencil\'s data stays small')
+    if total > PENCIL_DATA_TOTAL:
+        out.append(f'{os.path.join(root, PENCIL_DATA)}:1: {total} bytes together, over {PENCIL_DATA_TOTAL}')
+    return out
+
+
 def part_of(rel):
     """The part of the site a page is of: manual/X for a page in a manual's folder, manual for the manuals' index
     (manual/index.html), None for the site's own pages, which no generator makes"""
@@ -168,6 +193,8 @@ def main(argv):
         files = argv or sorted(f for f in glob.glob(os.path.join(root, '**', '*.html'), recursive=True)
                                if not any(f.startswith(d) for d in skip))
     failures = [f for path in files for f in check(path, root)]
+    if site or not argv:
+        failures += pencil_data(root)
     for rel, cap in MANUAL_CAPS.items():
         path = os.path.join(root, rel)
         if (site or not argv) and os.path.exists(path) and os.path.getsize(path) > cap:

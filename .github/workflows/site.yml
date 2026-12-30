@@ -87,9 +87,14 @@ jobs:
           path: progress-cache
           key: progress-${{ hashFiles('tools/progress/*.py') }}-${{ github.run_id }}
           restore-keys: progress-${{ hashFiles('tools/progress/*.py') }}-
+      # Pencil's data, made once a day by DraChimeraVee/xspe-ci's pencil workflow; a public release, no token
+      - run: |
+          curl -fsSL --retry 3 --max-time 120 -o pencil.tar.gz https://github.com/DraChimeraVee/xspe-ci/releases/download/pencil/pencil.tar.gz ||
+            echo "::warning title=pencil-data::no asset of the release pencil: manual/pencil/ keeps its example data"
       - id: site
         env:
           XSPE_PROGRESS_HISTORY: progress-cache/history.json
+          PENCIL_ASSET: pencil.tar.gz
         run: |
           mkdir -p progress-cache
           status=0
